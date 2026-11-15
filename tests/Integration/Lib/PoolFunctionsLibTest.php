@@ -1115,6 +1115,98 @@ final class PoolFunctionsLibTest extends TestCase
         }
     }
 
+    public function testSeriesRankingGivesTiedTeamsTheSharedStandingAndOwnPlacings(): void
+    {
+        // Both teams of pool 200 share activerank 1.
+        DBQuery("UPDATE uo_pool SET placementpool=1, played=1 WHERE pool_id=200");
+        try {
+            $plain = SeriesRanking(100);
+            $this->assertArrayNotHasKey('standing', $plain[0], 'without a tie no standing is set');
+            $this->assertArrayNotHasKey('standing', $plain[1]);
+
+            DBQuery("UPDATE uo_team_pool SET activerank=1 WHERE pool=200");
+            $this->flushPoolCaches();
+            $ranking = SeriesRanking(100);
+            $this->assertCount(2, $ranking);
+            $this->assertEqualsCanonicalizing(['300', '301'], array_map(fn($r) => (string) $r['team_id'], $ranking));
+            $this->assertSame([1, 2], array_map(fn($r) => $r['placement'], $ranking));
+            $this->assertSame([1, 1], array_map(fn($r) => $r['standing'], $ranking));
+        } finally {
+            DBQuery("UPDATE uo_team_pool SET activerank=rank WHERE pool=200");
+            DBQuery("UPDATE uo_pool SET placementpool=0 WHERE pool_id=200");
+            $this->flushPoolCaches();
+        }
+    }
+
+    public function testSeriesRankingKeepsLaterPlacingsAlignedPastAMovedPlacingOfATie(): void
+    {
+        DBQuery("INSERT INTO uo_team (team_id, name, series, valid) VALUES (9902, 'Third Team', 100, 1)");
+        $this->createdTeamIds[] = 9902;
+        DBQuery("INSERT INTO uo_team_pool (team, pool, rank, activerank) VALUES (9902, 200, 3, 3)");
+        DBQuery("UPDATE uo_team_pool SET activerank=1 WHERE pool=200 AND team IN (300, 301)");
+        DBQuery("UPDATE uo_pool SET placementpool=1, played=1, teams=3 WHERE pool_id=200");
+        DBQuery("INSERT INTO uo_moveteams (frompool, fromplacing, topool, torank, ismoved, scheduling_id) VALUES (200, 1, 200, 1, 0, NULL)");
+        $this->flushPoolCaches();
+        try {
+            $ranking = SeriesRanking(100);
+            // Placing 1 is moved away; the tie's second team keeps placing 2
+            // and the third team keeps placing 3.
+            $this->assertCount(2, $ranking);
+            $this->assertSame([2, 3], array_map(fn($r) => $r['placement'], $ranking));
+            $this->assertSame('9902', (string) $ranking[1]['team_id']);
+            $this->assertSame(1, $ranking[0]['standing']);
+            $this->assertArrayNotHasKey('standing', $ranking[1]);
+        } finally {
+            DBQuery("DELETE FROM uo_moveteams WHERE frompool=200");
+            DBQuery("UPDATE uo_team_pool SET activerank=rank WHERE pool=200");
+            DBQuery("UPDATE uo_pool SET placementpool=0, teams=2 WHERE pool_id=200");
+            $this->flushPoolCaches();
+        }
+    }
+
+    public function testPoolDeleteMoveReturnsSchedulingNameOnlyWhileGamesUseIt(): void
+    {
+        DBQuery("INSERT INTO uo_pool (name, ordering, visible, continuingpool, placementpool, teams, mvgames, series, type, played)
+                 VALUES ('Move Target Pool', '98', 0, 0, 0, 0, 0, 100, 1, 0)");
+        $toPoolId = (int) DBQueryToValue("SELECT LAST_INSERT_ID()");
+        $schedIds = [];
+        try {
+            PoolAddMove(200, $toPoolId, 1, 1, 'Winner of Pool A');
+            PoolAddMove(200, $toPoolId, 2, 2, 'Second of Pool A');
+            $first = (int) DBQueryToValue("SELECT scheduling_id FROM uo_moveteams WHERE frompool=200 AND fromplacing=1");
+            $second = (int) DBQueryToValue("SELECT scheduling_id FROM uo_moveteams WHERE frompool=200 AND fromplacing=2");
+            $schedIds = [$first, $second];
+
+            // A game uses the first name as its home side and the second one as its visitor.
+            DBQuery("UPDATE uo_game SET scheduling_name_home=$first WHERE game_id=701");
+            $this->assertSame('Winner of Pool A', PoolDeleteMove(200, 1));
+            $this->assertSame(0, (int) PoolMoveExist(200, 1));
+
+            DBQuery("UPDATE uo_game SET scheduling_name_home=NULL, scheduling_name_visitor=$second WHERE game_id=701");
+            $this->assertSame('Second of Pool A', PoolDeleteMove(200, 2));
+
+            // Contrast: no game uses a freshly added move's name.
+            PoolAddMove(200, $toPoolId, 1, 1, 'Unused name');
+            $this->assertNull(PoolDeleteMove(200, 1));
+            $schedIds[] = (int) DBQueryToValue("SELECT scheduling_id FROM uo_scheduling_name WHERE name='Unused name'");
+        } finally {
+            DBQuery("UPDATE uo_game SET scheduling_name_home=NULL, scheduling_name_visitor=NULL WHERE game_id=701");
+            DBQuery(sprintf("DELETE FROM uo_moveteams WHERE frompool=200 OR topool=%d", $toPoolId));
+            foreach ($schedIds as $id) {
+                DBQuery(sprintf("DELETE FROM uo_scheduling_name WHERE scheduling_id=%d", $id));
+            }
+            DBQuery(sprintf("DELETE FROM uo_pool WHERE pool_id=%d", $toPoolId));
+            $this->flushPoolCaches();
+        }
+    }
+
+    private function flushPoolCaches(): void
+    {
+        foreach (['pool_info', 'pool_team', 'pool_moved_placings', 'db_query_value', 'db_query_array', 'db_query_row', 'db_query_rowcount'] as $ns) {
+            CacheForgetNamespace($ns);
+        }
+    }
+
     // --- GenerateGames ---
 
     private function createTempPool(int $type): int

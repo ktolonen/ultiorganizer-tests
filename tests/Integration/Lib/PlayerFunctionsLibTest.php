@@ -563,6 +563,172 @@ final class PlayerFunctionsLibTest extends TestCase
         $this->assertSame('PekkaUpdated', $updated['firstname']);
     }
 
+    // --- Private profile fields of shared profiles ---
+
+    /** Adds a player in team 301 linked to the test profile, so the profile is shared outside team 300. */
+    private function addOutsiderOnTestProfile(): int
+    {
+        DBQuery(sprintf(
+            "INSERT INTO uo_player (firstname, lastname, team, num, accredited, profile_id)
+             VALUES ('Outside', 'Sharer', 301, 41, 1, %d)",
+            $this->testProfileId
+        ));
+        return (int) DBQueryToValue("SELECT LAST_INSERT_ID()");
+    }
+
+    private function sharedProfileInput(string $public): array
+    {
+        return [
+            'accreditation_id' => 'TEST-ACCRID-999',
+            'firstname' => 'Pekka',
+            'lastname' => 'Probe',
+            'num' => '7',
+            'email' => 'attacker@evil.example',
+            'nickname' => 'Pete',
+            'gender' => '',
+            'info' => 'overwritten info',
+            'national_id' => 'NAT-NEW',
+            'birthdate' => '2001-02-03',
+            'birthplace' => '',
+            'nationality' => '',
+            'throwing_hand' => '',
+            'height' => '',
+            'weight' => '',
+            'position' => '',
+            'story' => '',
+            'achievements' => '',
+            'public' => $public,
+        ];
+    }
+
+    public function testPrivateProfileRightForTeamAdminEndsWhenProfileIsSharedOutsideTheirTeams(): void
+    {
+        unset($_SESSION['userproperties']['userrole']['superadmin']);
+        $_SESSION['userproperties']['userrole']['teamadmin'] = [300 => 1];
+        $outsider = null;
+        try {
+            $this->assertTrue(hasEditPlayerProfileRight($this->testPlayerId));
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+
+            $outsider = $this->addOutsiderOnTestProfile();
+            // The plain right stays; only the private-field right is withdrawn.
+            $this->assertTrue(hasEditPlayerProfileRight($this->testPlayerId));
+            $this->assertFalse(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+
+            // Admin of both teams covers every player on the profile again.
+            $_SESSION['userproperties']['userrole']['teamadmin'] = [300 => 1, 301 => 1];
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+        } finally {
+            if ($outsider !== null) {
+                DBQuery(sprintf("DELETE FROM uo_player WHERE player_id=%d", $outsider));
+            }
+        }
+    }
+
+    public function testPrivateProfileRightKeptByHigherRolesOnSharedProfile(): void
+    {
+        $outsider = $this->addOutsiderOnTestProfile();
+        try {
+            // superadmin (set in setUp)
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+
+            unset($_SESSION['userproperties']['userrole']['superadmin']);
+            $this->assertFalse(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+
+            $_SESSION['userproperties']['userrole']['seasonadmin'] = ['HRN2026' => 1];
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+            unset($_SESSION['userproperties']['userrole']['seasonadmin']);
+
+            $_SESSION['userproperties']['userrole']['seriesadmin'] = [100 => 1];
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+            unset($_SESSION['userproperties']['userrole']['seriesadmin']);
+
+            $_SESSION['userproperties']['userrole']['playeradmin'] = [$this->testProfileId => 1];
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+            unset($_SESSION['userproperties']['userrole']['playeradmin']);
+
+            $this->assertFalse(hasEditPlayerProfilePrivateRight($this->testPlayerId));
+        } finally {
+            DBQuery(sprintf("DELETE FROM uo_player WHERE player_id=%d", $outsider));
+        }
+    }
+
+    public function testPrivateProfileRightChecksTheGivenProfileInsteadOfThePlayersOwn(): void
+    {
+        unset($_SESSION['userproperties']['userrole']['superadmin']);
+        $_SESSION['userproperties']['userrole']['teamadmin'] = [300 => 1];
+        $outsider = $this->addOutsiderOnTestProfile();
+        try {
+            // Player 2 has no profile, so on its own the right is granted.
+            $this->assertTrue(hasEditPlayerProfilePrivateRight($this->testPlayerId2));
+            // Linking it to the shared profile is what must be refused.
+            $this->assertFalse(hasEditPlayerProfilePrivateRight($this->testPlayerId2, $this->testProfileId));
+        } finally {
+            DBQuery(sprintf("DELETE FROM uo_player WHERE player_id=%d", $outsider));
+        }
+    }
+
+    public function testSetPlayerProfileKeepsPrivateFieldsOfSharedProfileForTeamAdmin(): void
+    {
+        DBQuery(sprintf(
+            "UPDATE uo_player_profile SET info='stored info', national_id='NAT-OLD', public='birthdate|nickname'
+             WHERE profile_id=%d",
+            $this->testProfileId
+        ));
+        $outsider = $this->addOutsiderOnTestProfile();
+        unset($_SESSION['userproperties']['userrole']['superadmin']);
+        $_SESSION['userproperties']['userrole']['teamadmin'] = [300 => 1];
+        try {
+            // The input drops the stored birthdate publicity flag and asks for a new one on 'nickname'.
+            SetPlayerProfile(300, $this->testPlayerId, $this->sharedProfileInput('nickname'));
+            $stored = PlayerProfile($this->testProfileId);
+            // Private fields are untouched.
+            $this->assertSame('pekka@probe.example', $stored['email']);
+            $this->assertSame('stored info', $stored['info']);
+            $this->assertSame('NAT-OLD', $stored['national_id']);
+            $this->assertStringStartsWith('1990-01-15', (string) $stored['birthdate']);
+            // Birthdate publicity is kept from storage; the rest comes from the input.
+            $this->assertSame('nickname|birthdate', $stored['public']);
+            // Public fields still update.
+            $this->assertSame('Pete', $stored['nickname']);
+
+            // The input may not switch birthdate publicity on either.
+            DBQuery(sprintf("UPDATE uo_player_profile SET public='' WHERE profile_id=%d", $this->testProfileId));
+            SetPlayerProfile(300, $this->testPlayerId, $this->sharedProfileInput('birthdate|nickname'));
+            $this->assertSame('nickname', PlayerProfile($this->testProfileId)['public']);
+        } finally {
+            DBQuery(sprintf("DELETE FROM uo_player WHERE player_id=%d", $outsider));
+        }
+    }
+
+    public function testSetPlayerProfileWritesPrivateFieldsWhenProfileIsNotShared(): void
+    {
+        unset($_SESSION['userproperties']['userrole']['superadmin']);
+        $_SESSION['userproperties']['userrole']['teamadmin'] = [300 => 1];
+        SetPlayerProfile(300, $this->testPlayerId, $this->sharedProfileInput('birthdate'));
+        $stored = PlayerProfile($this->testProfileId);
+        $this->assertSame('attacker@evil.example', $stored['email']);
+        $this->assertSame('overwritten info', $stored['info']);
+        $this->assertSame('NAT-NEW', $stored['national_id']);
+        $this->assertStringStartsWith('2001-02-03', (string) $stored['birthdate']);
+        $this->assertSame('birthdate', $stored['public']);
+    }
+
+    public function testSetPlayerProfileWritesPrivateFieldsOfSharedProfileForSeasonAdmin(): void
+    {
+        $outsider = $this->addOutsiderOnTestProfile();
+        unset($_SESSION['userproperties']['userrole']['superadmin']);
+        $_SESSION['userproperties']['userrole']['seasonadmin'] = ['HRN2026' => 1];
+        try {
+            SetPlayerProfile(300, $this->testPlayerId, $this->sharedProfileInput('birthdate'));
+            $stored = PlayerProfile($this->testProfileId);
+            $this->assertSame('attacker@evil.example', $stored['email']);
+            $this->assertStringStartsWith('2001-02-03', (string) $stored['birthdate']);
+        } finally {
+            DBQuery(sprintf("DELETE FROM uo_player WHERE player_id=%d", $outsider));
+        }
+    }
+
     // --- UpdatePlayerProfile ---
 
     public function testUpdatePlayerProfileUpdatesNamesAndNumber(): void

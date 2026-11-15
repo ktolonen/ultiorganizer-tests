@@ -2747,4 +2747,44 @@ final class GameFunctionsLibTest extends TestCase
         self::flushQueryCaches();
         $this->assertFalse(CanDeleteGame($gameId));
     }
+
+    public function testGameNeedsWinnerOnlyInPlayoffAndCrossMatchPoolsWithoutForfeit(): void
+    {
+        $original = (string) DBQueryToValue("SELECT type FROM uo_pool WHERE pool_id=200");
+        try {
+            // Pool 200 is a round robin (type 1): a draw is a fine result.
+            $this->assertFalse(GameNeedsWinner(700));
+            foreach ([2 => true, 3 => false, 4 => true] as $type => $needsWinner) {
+                DBQuery("UPDATE uo_pool SET type=$type WHERE pool_id=200");
+                self::flushQueryCaches();
+                $this->assertSame($needsWinner, GameNeedsWinner(700), "pool type $type");
+            }
+
+            // A forfeit decides the game already, even in a playoff pool.
+            DBQuery("UPDATE uo_pool SET type=2 WHERE pool_id=200");
+            DBQuery("UPDATE uo_game SET forfeit=1 WHERE game_id=700");
+            self::flushQueryCaches();
+            $this->assertFalse(GameNeedsWinner(700));
+            DBQuery("UPDATE uo_game SET forfeit=0 WHERE game_id=700");
+
+            // A non-timetable pool link does not make the game a playoff game.
+            DBQuery("UPDATE uo_pool SET type=1 WHERE pool_id=200");
+            DBQuery("INSERT INTO uo_pool (name, ordering, visible, continuingpool, placementpool, teams, mvgames, series, type, played)
+                     VALUES ('Playoff Link', '97', 0, 0, 0, 0, 0, 100, 2, 0)");
+            $playoffId = (int) DBQueryToValue("SELECT LAST_INSERT_ID()");
+            DBQuery("INSERT INTO uo_game_pool (game, pool, timetable) VALUES (700, $playoffId, 0)");
+            self::flushQueryCaches();
+            $this->assertFalse(GameNeedsWinner(700));
+            DBQuery("UPDATE uo_game_pool SET timetable=1 WHERE game=700 AND pool=$playoffId");
+            self::flushQueryCaches();
+            $this->assertTrue(GameNeedsWinner(700));
+        } finally {
+            DBQuery("DELETE FROM uo_game_pool WHERE game=700 AND pool<>200");
+            DBQuery("DELETE FROM uo_pool WHERE name='Playoff Link'");
+            DBQuery("UPDATE uo_pool SET type=$original WHERE pool_id=200");
+            DBQuery("UPDATE uo_game SET forfeit=0 WHERE game_id=700");
+            self::flushQueryCaches();
+        }
+        $this->assertFalse(GameNeedsWinner(99999));
+    }
 }

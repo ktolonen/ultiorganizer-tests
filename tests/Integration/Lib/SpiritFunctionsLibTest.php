@@ -432,6 +432,44 @@ final class SpiritFunctionsLibTest extends TestCase
         $this->assertTrue($result);
     }
 
+    public function testRefreshGameSpiritDataReRanksSwissPoolsHoldingTheGameOnly(): void
+    {
+        // Scramble pool 200's ranks: team 300 won game 700, so a resolve puts it first.
+        DBQuery("UPDATE uo_team_pool SET activerank=2 WHERE pool=200 AND team=300");
+        DBQuery("UPDATE uo_team_pool SET activerank=1 WHERE pool=200 AND team=301");
+        $rank = static fn(int $team): int => (int) DBQueryToValueUncached("SELECT activerank FROM uo_team_pool WHERE pool=200 AND team=$team");
+        try {
+            // Contrast: in a round robin pool a spirit refresh leaves the ranks alone.
+            $this->assertTrue(RefreshGameSpiritData(700));
+            $this->assertSame([2, 1], [$rank(300), $rank(301)]);
+
+            DBQuery("UPDATE uo_pool SET type=3 WHERE pool_id=200");
+            $this->flush();
+            $this->assertTrue(RefreshGameSpiritData(700));
+            $this->assertSame([1, 2], [$rank(300), $rank(301)]);
+
+            // A game that is still ongoing does not trigger a re-rank.
+            DBQuery("UPDATE uo_team_pool SET activerank=2 WHERE pool=200 AND team=300");
+            DBQuery("UPDATE uo_team_pool SET activerank=1 WHERE pool=200 AND team=301");
+            DBQuery("UPDATE uo_game SET isongoing=1 WHERE game_id=700");
+            $this->flush();
+            RefreshGameSpiritData(700);
+            $this->assertSame([2, 1], [$rank(300), $rank(301)]);
+        } finally {
+            DBQuery("UPDATE uo_game SET isongoing=0 WHERE game_id=700");
+            DBQuery("UPDATE uo_pool SET type=1 WHERE pool_id=200");
+            DBQuery("UPDATE uo_team_pool SET activerank=rank WHERE pool=200");
+            $this->flush();
+        }
+    }
+
+    private function flush(): void
+    {
+        foreach (['pool_info', 'pool_team', 'db_query_value', 'db_query_array', 'db_query_row', 'db_query_rowcount'] as $ns) {
+            CacheForgetNamespace($ns);
+        }
+    }
+
     public function testRefreshGameSpiritDataReturnsFalseForInvalidGame(): void
     {
         $result = RefreshGameSpiritData(0);

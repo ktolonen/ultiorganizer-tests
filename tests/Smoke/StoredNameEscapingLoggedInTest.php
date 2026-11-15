@@ -34,6 +34,8 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         DBQuery("UPDATE uo_team SET name=CONCAT(name, '$m') WHERE team_id IN (300, 301)");
         DBQuery("UPDATE uo_reservation SET reservationgroup=CONCAT(reservationgroup, '$m') WHERE id IN (500, 501)");
         DBQuery("UPDATE uo_users SET name=CONCAT(name, '$m') WHERE userid='admin'");
+        DBQuery("UPDATE uo_pool SET name=CONCAT(name, '$m') WHERE pool_id=200");
+        DBQuery("UPDATE uo_location SET name=CONCAT(name, '$m') WHERE id=400");
         DBQuery("INSERT INTO uo_club (club_id, name, valid) VALUES (953, 'Harness Club$m', 1)");
     }
 
@@ -45,6 +47,8 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         DBQuery("UPDATE uo_team SET name='Tampere Tempest' WHERE team_id=301");
         DBQuery("UPDATE uo_reservation SET reservationgroup='Harness Invitational 2026' WHERE id IN (500, 501)");
         DBQuery("UPDATE uo_users SET name='Harness Admin' WHERE userid='admin'");
+        DBQuery("UPDATE uo_pool SET name='Pool A' WHERE pool_id=200");
+        DBQuery("UPDATE uo_location SET name=" . '\'Harness Field Complex\'' . " WHERE id=400");
         DBQuery("DELETE FROM uo_club WHERE club_id=953");
         self::flushQueryCaches();
         LegacyApp::closeDatabaseConnection();
@@ -56,6 +60,9 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         return [
             // Contrast: a login-gated page that escapes the same team names.
             'event teams (escaped)' => ['/index.php?view=admin/seasonteams&season=HRN2026&series=100'],
+            // Pool, team and field names of the scheduling and team-selection editors.
+            'select teams' => ['/index.php?view=admin/select_teams&series=100'],
+            'event standings and moves' => ['/index.php?view=admin/seasonstandings&season=HRN2026&series=100'],
             // Club names inside a <script> string literal.
             'enroll team' => ['/index.php?view=user/enrollteam&season=HRN2026'],
             'edit team' => ['/index.php?view=admin/addseasonteams&team=300'],
@@ -76,6 +83,21 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         $body = self::get($path);
 
         $this->assertStringContainsString('x-harness-mark', $body, 'the page shows one of the names');
+        $this->assertStringNotContainsString(self::MARKER, $body);
+    }
+
+    public function testSchedulingColumnHeadersEscapeLocationNames(): void
+    {
+        // Only the location carries the marker: the game cells and the zero-duration
+        // warning of this page still print division and pool names unescaped.
+        DBQuery("UPDATE uo_series SET name='Open' WHERE series_id=100");
+        DBQuery("UPDATE uo_pool SET name='Pool A' WHERE pool_id=200");
+        DBQuery("UPDATE uo_team SET name='Helsinki Heat' WHERE team_id=300");
+        DBQuery("UPDATE uo_team SET name='Tampere Tempest' WHERE team_id=301");
+
+        $body = self::get('/index.php?view=admin/schedule&season=HRN2026&reservations=500,501');
+
+        $this->assertStringContainsString('Harness Field Complex&lt;x-harness-mark&gt;', $body);
         $this->assertStringNotContainsString(self::MARKER, $body);
     }
 

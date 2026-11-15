@@ -415,6 +415,56 @@ final class TeamFunctionsLibTest extends TestCase
         $this->assertEquals(15, $result['score']);
     }
 
+    public function testTeamVictoryPointsByPoolReturnsZeroRowForTeamWithoutFinishedGame(): void
+    {
+        DBQuery("INSERT INTO uo_pool (pool_id, name, ordering, visible, continuingpool, placementpool, teams, mvgames, series, type, played)
+                 VALUES (9950, 'Empty Pool', '96', 0, 0, 0, 0, 0, 100, 1, 0)");
+        self::flushQueryCaches();
+        try {
+            $result = TeamVictoryPointsByPool(9950, 300);
+            $this->assertEquals(
+                ['pool' => 9950, 'team_id' => 300, 'games' => 0, 'margin' => 0, 'victorypoints' => 0, 'oppvp' => 0, 'score' => 0, 'spirit' => 0],
+                $result
+            );
+            // Contrast: the same team in the pool that holds its game has a real row.
+            $this->assertEquals(1, TeamVictoryPointsByPool(200, 300)['games']);
+        } finally {
+            DBQuery("DELETE FROM uo_pool WHERE pool_id=9950");
+            self::flushQueryCaches();
+        }
+    }
+
+    public function testTeamVictoryPointsByPoolAveragesReceivedSpiritOverRatedNonForfeitedGames(): void
+    {
+        // Team 300 received 5 categories x 2 = 10 spirit points in game 700 and
+        // 5 x 1 = 5 in game 701; team 301 received 5 x 3 = 15 in game 700.
+        DBQuery("UPDATE uo_game SET hasstarted=1, homescore=5, visitorscore=7 WHERE game_id=701");
+        foreach ([[700, 300, 2], [701, 300, 1], [700, 301, 3]] as [$game, $team, $value]) {
+            foreach ([1009, 1010, 1011, 1012, 1013] as $category) {
+                DBQuery("INSERT INTO uo_spirit_score (game_id, team_id, category_id, value) VALUES ($game, $team, $category, $value)");
+            }
+        }
+        self::flushQueryCaches();
+        try {
+            $this->assertEquals(7.5, TeamVictoryPointsByPool(200, 300)['spirit']);
+            $this->assertEquals(15, TeamVictoryPointsByPool(200, 301)['spirit']);
+
+            // A forfeited game's spirit no longer counts.
+            DBQuery("UPDATE uo_game SET forfeit=1 WHERE game_id=701");
+            self::flushQueryCaches();
+            $this->assertEquals(10, TeamVictoryPointsByPool(200, 300)['spirit']);
+        } finally {
+            DBQuery("DELETE FROM uo_spirit_score WHERE game_id IN (700, 701)");
+            DBQuery("UPDATE uo_game SET hasstarted=0, forfeit=0, homescore=NULL, visitorscore=NULL WHERE game_id=701");
+            self::flushQueryCaches();
+        }
+    }
+
+    public function testTeamVictoryPointsByPoolSpiritIsZeroWithoutRatings(): void
+    {
+        $this->assertEquals(0, TeamVictoryPointsByPool(200, 300)['spirit']);
+    }
+
     public function testTeamPointsReturnsArrayOrValue(): void
     {
         // Team 300 scored 15, conceded 11, in its one hasstarted game (700).

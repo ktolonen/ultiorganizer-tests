@@ -55,6 +55,29 @@ final class TeamsCsvResultsTest extends TestCase
         $this->assertSame('1', self::csv('/ext/teamscsv.php?season=HRN2026')['Helsinki Heat']['Wins']);
     }
 
+    public function testTeamCsvIgnoresGamesOfOtherEventsAndNonTimetableEntries(): void
+    {
+        // A second event whose pool holds a 7-3 game between the same two team ids,
+        // and a non-timetable pool link of game 700 into that pool.
+        DBQuery("INSERT INTO uo_season (season_id, name, type, starttime, endtime) VALUES ('OTH2026', 'Other Event', 'outdoor', '2026-07-01 09:00:00', '2026-07-02 18:00:00')");
+        DBQuery("INSERT INTO uo_series (series_id, name, type, season, ordering) VALUES (190, 'Other Division', 'Open', 'OTH2026', 'A')");
+        DBQuery("INSERT INTO uo_pool (pool_id, name, ordering, visible, continuingpool, placementpool, teams, mvgames, series, type, played) VALUES (290, 'Other Pool', 'A', 1, 0, 0, 0, 0, 190, 1, 0)");
+        DBQuery("INSERT INTO uo_game (game_id, hometeam, visitorteam, homescore, visitorscore, hasstarted, isongoing, valid) VALUES (790, 300, 301, 7, 3, 1, 0, 1)");
+        DBQuery("INSERT INTO uo_game_pool (game, pool, timetable) VALUES (790, 290, 1), (700, 290, 0)");
+        try {
+            $rows = self::csv('/ext/teamscsv.php?season=HRN2026');
+
+            $this->assertSame(['1', '1', '15', '11'], self::pick($rows['Helsinki Heat'], ['Games', 'Wins', 'GoalsFor', 'GoalsAgainst']));
+            $this->assertSame(['1', '0', '11', '15'], self::pick($rows['Tampere Tempest'], ['Games', 'Wins', 'GoalsFor', 'GoalsAgainst']));
+        } finally {
+            DBQuery("DELETE FROM uo_game_pool WHERE pool=290");
+            DBQuery("DELETE FROM uo_game WHERE game_id=790");
+            DBQuery("DELETE FROM uo_pool WHERE pool_id=290");
+            DBQuery("DELETE FROM uo_series WHERE series_id=190");
+            DBQuery("DELETE FROM uo_season WHERE season_id='OTH2026'");
+        }
+    }
+
     /** @return array<string, array<string, string>> rows keyed by team name */
     private static function csv(string $path): array
     {

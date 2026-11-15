@@ -600,6 +600,45 @@ final class SwissdrawFunctionsLibTest extends TestCase
         DBQuery("DELETE FROM uo_pool WHERE pool_id=$newPoolId");
     }
 
+    public function testGenerateSwissdrawPoolsSetsRoundPoolFlags(): void
+    {
+        // Copying the source pool's settings must not leak "move games" into a
+        // round, and only the last of three rounds decides the final placings.
+        DBQuery("UPDATE uo_pool SET mvgames=2, placementpool=0 WHERE pool_id=200");
+        $created = [];
+        try {
+            $pools = GenerateSwissdrawPools(200, 3, true);
+            $this->assertCount(2, $pools);
+            foreach ($pools as $pool) {
+                $created[] = (int) $pool['pool_id'];
+            }
+            $flags = [];
+            foreach ($created as $id) {
+                $row = DBQueryToRow("SELECT continuingpool, mvgames, placementpool FROM uo_pool WHERE pool_id=$id");
+                $flags[] = [(int) $row['continuingpool'], (int) $row['mvgames'], (int) $row['placementpool']];
+            }
+            $this->assertSame([[1, 0, 0], [1, 0, 1]], $flags);
+            // The source pool keeps its own settings.
+            $this->assertEquals(2, DBQueryToValue("SELECT mvgames FROM uo_pool WHERE pool_id=200"));
+        } finally {
+            foreach ($created as $newPoolId) {
+                $gameIds = array_column(DBQueryToArray("SELECT game FROM uo_game_pool WHERE pool=$newPoolId"), 'game');
+                DBQuery("DELETE FROM uo_game_pool WHERE pool=$newPoolId");
+                if (!empty($gameIds)) {
+                    DBQuery("DELETE FROM uo_game WHERE game_id IN (" . implode(',', array_map('intval', $gameIds)) . ")");
+                }
+                $moveRows = DBQueryToArray("SELECT scheduling_id FROM uo_moveteams WHERE topool=$newPoolId");
+                DBQuery("DELETE FROM uo_moveteams WHERE topool=$newPoolId");
+                foreach ($moveRows as $row) {
+                    DBQuery("DELETE FROM uo_scheduling_name WHERE scheduling_id=" . (int) $row['scheduling_id']);
+                }
+                DBQuery("DELETE FROM uo_pool WHERE pool_id=$newPoolId");
+            }
+            DBQuery("UPDATE uo_pool SET mvgames=0, placementpool=0 WHERE pool_id=200");
+            $this->flushQueryCaches();
+        }
+    }
+
     private function flushQueryCaches(): void
     {
         foreach (['pool_info', 'pool_team', 'db_query_to_value', 'db_query_to_array', 'db_query_to_row', 'db_query_row_count'] as $ns) {

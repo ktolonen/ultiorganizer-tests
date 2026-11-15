@@ -217,6 +217,73 @@ final class ScoresheetPageTest extends TestCase
         $this->assertSame('Scorekeeper A', self::official());
     }
 
+    /** The mismatch warning ends in a link to the result page; that link is not in the page's navigation. */
+    private const MISMATCH_WARNING = "/class='warning'>[^<]*<a href='\\?view=user\\/addresult&amp;game=701'>/";
+
+    public function testSheetTypedInForAnUnstartedGameSetsTheFinalResult(): void
+    {
+        $body = self::post(self::oneHomePoint());
+
+        $game = self::gameRow();
+        $this->assertSame([1, 0, 0], [(int) $game['homescore'], (int) $game['visitorscore'], (int) $game['isongoing']]);
+        $this->assertGreaterThan(0, (int) $game['hasstarted']);
+        $this->assertDoesNotMatchRegularExpression(self::MISMATCH_WARNING, $body);
+    }
+
+    public function testEmptySheetForAnUnstartedGameLeavesItUnstarted(): void
+    {
+        self::post(['save' => '1', 'secretary' => 'Scorekeeper A', 'history_token' => (string) self::fetchToken()]);
+
+        $game = self::gameRow();
+        $this->assertSame(0, (int) $game['hasstarted']);
+        $this->assertNull($game['homescore']);
+    }
+
+    public function testSheetOfAFinishedGameDoesNotOverwriteADifferentResultAndLinksToIt(): void
+    {
+        DBQuery(sprintf("UPDATE uo_game SET hasstarted=1, homescore=5, visitorscore=3 WHERE game_id=%d", self::GAME));
+        self::flushQueryCaches();
+
+        $body = self::post(self::oneHomePoint());
+
+        $game = self::gameRow();
+        $this->assertSame([5, 3], [(int) $game['homescore'], (int) $game['visitorscore']]);
+        $this->assertMatchesRegularExpression(self::MISMATCH_WARNING, $body);
+    }
+
+    public function testSheetOfAFinishedGameThatMatchesTheResultShowsNoResultLink(): void
+    {
+        DBQuery(sprintf("UPDATE uo_game SET hasstarted=1, homescore=1, visitorscore=0 WHERE game_id=%d", self::GAME));
+        self::flushQueryCaches();
+
+        $body = self::post(self::oneHomePoint());
+
+        $game = self::gameRow();
+        $this->assertSame([1, 0], [(int) $game['homescore'], (int) $game['visitorscore']]);
+        $this->assertDoesNotMatchRegularExpression(self::MISMATCH_WARNING, $body);
+    }
+
+    /** @return array<string, string> a one-point sheet; the unknown scorer only warns */
+    private static function oneHomePoint(): array
+    {
+        return [
+            'save' => '1',
+            'secretary' => 'Scorekeeper A',
+            'history_token' => (string) self::fetchToken(),
+            'team0' => 'H',
+            'pass0' => '',
+            'goal0' => '',
+            'time0' => '1.00',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function gameRow(): array
+    {
+        self::flushQueryCaches();
+        return DBQueryToRow(sprintf("SELECT homescore, visitorscore, hasstarted, isongoing FROM uo_game WHERE game_id=%d", self::GAME));
+    }
+
     private static function fetchToken(): int
     {
         [$status, $body] = self::request(

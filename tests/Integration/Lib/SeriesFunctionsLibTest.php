@@ -665,6 +665,59 @@ final class SeriesFunctionsLibTest extends TestCase
         }
     }
 
+    public function testConfirmEnrolledTeamAbbreviationIsUppercaseUtf8AndNeverCutsACharacter(): void
+    {
+        LegacyApp::loadUserFunctions();
+        LegacyApp::loginAsAdmin();
+        $enrolledId = null;
+        $teamId = null;
+        try {
+            DBQuery("INSERT INTO uo_enrolledteam (series, userid, name, clubname, countryname, enroll_time, status)
+                     VALUES (100, 'admin', 'äörö Club', NULL, NULL, NOW(), 0)");
+            $enrolledId = (int) DBQueryToValue("SELECT LAST_INSERT_ID()");
+            $teamId = ConfirmEnrolledTeam(100, $enrolledId);
+
+            $abb = DBQueryToValueUncached("SELECT abbreviation FROM uo_team WHERE team_id=$teamId");
+            $this->assertSame('ÄÖR', $abb);
+            $this->assertTrue(mb_check_encoding($abb, 'UTF-8'));
+        } finally {
+            $this->cleanupConfirmedTeam($teamId, $enrolledId);
+        }
+    }
+
+    public function testConfirmEnrolledTeamAbbreviationAvoidsExistingOnesIgnoringCase(): void
+    {
+        LegacyApp::loadUserFunctions();
+        LegacyApp::loginAsAdmin();
+        $enrolledId = null;
+        $teamId = null;
+        DBQuery("INSERT INTO uo_team (team_id, name, series, valid, abbreviation) VALUES (9903, 'Taken Abbreviation', 100, 1, 'zeb')");
+        try {
+            DBQuery("INSERT INTO uo_enrolledteam (series, userid, name, clubname, countryname, enroll_time, status)
+                     VALUES (100, 'admin', 'Zebras', NULL, NULL, NOW(), 0)");
+            $enrolledId = (int) DBQueryToValue("SELECT LAST_INSERT_ID()");
+            $teamId = ConfirmEnrolledTeam(100, $enrolledId);
+
+            // 'ZEB' is taken by 'zeb' (case-insensitive), so a fourth letter is added.
+            $this->assertSame('ZEBR', DBQueryToValueUncached("SELECT abbreviation FROM uo_team WHERE team_id=$teamId"));
+        } finally {
+            DBQuery("DELETE FROM uo_team WHERE team_id=9903");
+            $this->cleanupConfirmedTeam($teamId, $enrolledId);
+        }
+    }
+
+    private function cleanupConfirmedTeam(?int $teamId, ?int $enrolledId): void
+    {
+        if ($teamId !== null) {
+            DBQuery("DELETE FROM uo_userproperties WHERE name='userrole' AND value='teamadmin:$teamId'");
+            DBQuery("DELETE FROM uo_team WHERE team_id=$teamId");
+        }
+        if ($enrolledId !== null) {
+            DBQuery("DELETE FROM uo_enrolledteam WHERE id=$enrolledId");
+        }
+        $_SESSION = [];
+    }
+
     public function testRemoveSeriesEnrolledTeamBySelfWithoutAdminRight(): void
     {
         // Covers the !hasEditTeamsRight inner branch (self-delete path).

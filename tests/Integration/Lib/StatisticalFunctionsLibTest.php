@@ -508,6 +508,98 @@ final class StatisticalFunctionsLibTest extends TestCase
         $this->assertNotEmpty($result);
     }
 
+    public function testSeasonPlayedPlayerCountsCountsPlayersOfCompletedGamesPerDivision(): void
+    {
+        $this->assertSame([100 => 4], SeasonPlayedPlayerCounts('HRN2026'));
+        $this->assertSame([], SeasonPlayedPlayerCounts('NO-SUCH-EVENT'));
+
+        // A rostered player without a recorded game is not counted.
+        DBQuery("INSERT INTO uo_player (player_id, firstname, lastname, team, num, accredited) VALUES (9810, 'Bench', 'Warmer', 300, 99, 1)");
+        // Contrast: a player who played a later game of the same division is counted once.
+        DBQuery("INSERT INTO uo_played (player, game, num, accredited, acknowledged, captain) VALUES (9810, 701, 99, 1, 1, 0), (800, 701, 8, 1, 1, 0)");
+        self::flushCaches();
+        try {
+            $this->assertSame([100 => 5], SeasonPlayedPlayerCounts('HRN2026'));
+
+            // An ongoing game has no result yet; its players only count through other games.
+            DBQuery("UPDATE uo_game SET isongoing=1 WHERE game_id=701");
+            self::flushCaches();
+            $this->assertSame([100 => 4], SeasonPlayedPlayerCounts('HRN2026'));
+            DBQuery("UPDATE uo_game SET isongoing=1 WHERE game_id=700");
+            self::flushCaches();
+            $this->assertSame([], SeasonPlayedPlayerCounts('HRN2026'));
+        } finally {
+            DBQuery("DELETE FROM uo_played WHERE game=701");
+            DBQuery("DELETE FROM uo_player WHERE player_id=9810");
+            DBQuery("UPDATE uo_game SET isongoing=0 WHERE game_id IN (700, 701)");
+            self::flushCaches();
+        }
+    }
+
+    public function testCalcSeriesStatsRecomputesPerDivisionFromCompletedGames(): void
+    {
+        // A second division with one completed 5-2 game, and fixture game 701
+        // finished 3-3 (draw, ongoing excluded below).
+        DBQuery("INSERT INTO uo_series (series_id, name, type, season, ordering) VALUES (191, 'Second Division', 'Open', 'HRN2026', 'B')");
+        DBQuery("INSERT INTO uo_pool (pool_id, name, ordering, visible, continuingpool, placementpool, teams, mvgames, series, type, played)
+                 VALUES (291, 'Second Pool', 'B', 0, 0, 0, 0, 0, 191, 1, 0)");
+        DBQuery("INSERT INTO uo_game (game_id, hometeam, visitorteam, homescore, visitorscore, hasstarted, isongoing, valid)
+                 VALUES (791, 300, 301, 5, 2, 1, 0, 1)");
+        DBQuery("INSERT INTO uo_game_pool (game, pool, timetable) VALUES (791, 291, 1)");
+        self::flushCaches();
+        try {
+            CalcSeriesStats('HRN2026');
+            $rows = [];
+            foreach (SeriesStatistics('HRN2026') as $row) {
+                $rows[(int) $row['series_id']] = $row;
+            }
+            // The fixture row claimed 2 games; only game 700 is completed.
+            $this->assertEquals([2, 1, 26, 1, 4], [$rows[100]['teams'], $rows[100]['games'], $rows[100]['goals_total'], $rows[100]['home_wins'], $rows[100]['players']]);
+            $this->assertEquals([0, 1, 7, 1, 0], [$rows[191]['teams'], $rows[191]['games'], $rows[191]['goals_total'], $rows[191]['home_wins'], $rows[191]['players']]);
+
+            // Finishing game 701 as a 3-3 draw adds a game and goals, but no home win.
+            DBQuery("UPDATE uo_game SET hasstarted=1, homescore=3, visitorscore=3 WHERE game_id=701");
+            self::flushCaches();
+            CalcSeriesStats('HRN2026');
+            $first = DBQueryToRow("SELECT games, goals_total, home_wins FROM uo_series_stats WHERE series_id=100");
+            $this->assertEquals([2, 32, 1], [$first['games'], $first['goals_total'], $first['home_wins']]);
+
+            // An ongoing game is left out again.
+            DBQuery("UPDATE uo_game SET isongoing=1 WHERE game_id=701");
+            self::flushCaches();
+            CalcSeriesStats('HRN2026');
+            $this->assertEquals(1, DBQueryToValue("SELECT games FROM uo_series_stats WHERE series_id=100"));
+        } finally {
+            DBQuery("DELETE FROM uo_series_stats WHERE series_id=191");
+            DBQuery("UPDATE uo_series_stats SET teams=2, games=2, players=4, goals_total=26, home_wins=1 WHERE series_id=100");
+            DBQuery("DELETE FROM uo_game_pool WHERE game=791");
+            DBQuery("DELETE FROM uo_game WHERE game_id=791");
+            DBQuery("DELETE FROM uo_pool WHERE pool_id=291");
+            DBQuery("DELETE FROM uo_series WHERE series_id=191");
+            DBQuery("UPDATE uo_game SET hasstarted=0, isongoing=0, homescore=NULL, visitorscore=NULL WHERE game_id=701");
+            self::flushCaches();
+        }
+    }
+
+    public function testCalcSeasonStatsStoresTheSumOfPlayedPlayersAcrossDivisions(): void
+    {
+        try {
+            CalcSeasonStats('HRN2026');
+            $row = DBQueryToRow("SELECT teams, games, players, goals_total, home_wins FROM uo_season_stats WHERE season='HRN2026'");
+            $this->assertEquals([2, 1, 4, 26, 1], [$row['teams'], $row['games'], $row['players'], $row['goals_total'], $row['home_wins']]);
+        } finally {
+            DBQuery("UPDATE uo_season_stats SET teams=2, games=2, players=4, goals_total=26, home_wins=1 WHERE season='HRN2026'");
+            self::flushCaches();
+        }
+    }
+
+    private static function flushCaches(): void
+    {
+        foreach (['db_query_value', 'db_query_array', 'db_query_row', 'db_query_rowcount'] as $ns) {
+            CacheForgetNamespace($ns);
+        }
+    }
+
     // --- CalcTeamStats ---
 
     public function testCalcTeamStatsRunsWithoutErrorOnFixtureSeason(): void
