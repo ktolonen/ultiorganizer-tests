@@ -450,9 +450,78 @@ final class SeasonFunctionsLibTest extends TestCase
             'api_public' => 0,
             'showgamecomments' => 0,
             'anonymous_scorekeeping' => 0,
+            'scorekeeping_app' => 0,
             'require_accreditation' => 0,
             'timezone' => 'Europe/Helsinki',
         ];
+    }
+
+    // --- ScorekeepingAppAllowed / CanSetUpScorekeepingApp ---
+
+    private const APP_USER = 'skapp-user';
+
+    public function testScorekeepingAppAllowedFollowsTheEventSetting(): void
+    {
+        if (!function_exists('ScorekeepingAppAllowed')) {
+            $this->markTestSkipped('The SUT has no scorekeeping_app event setting.');
+        }
+        try {
+            // The fixture leaves the setting at its default, off.
+            $this->assertFalse(ScorekeepingAppAllowed('HRN2026', null));
+            $this->assertFalse(ScorekeepingAppAllowed('HRN2026', 'admin'));
+
+            DBQuery("UPDATE uo_season SET scorekeeping_app=1 WHERE season_id='HRN2026'");
+            $this->assertTrue(ScorekeepingAppAllowed('HRN2026', null), 'admin-issued token');
+            $this->assertTrue(ScorekeepingAppAllowed('HRN2026', 'admin'), 'superadmin');
+            $this->assertFalse(ScorekeepingAppAllowed('HRN2026', self::APP_USER));
+            DBQuery("INSERT INTO uo_userproperties (userid, name, value) VALUES ('" . self::APP_USER . "', 'userrole', 'seasonadmin:OTHER2026')");
+            $this->assertFalse(ScorekeepingAppAllowed('HRN2026', self::APP_USER), 'admin of another event');
+            DBQuery("INSERT INTO uo_userproperties (userid, name, value) VALUES ('" . self::APP_USER . "', 'userrole', 'seasonadmin:HRN2026')");
+            $this->assertTrue(ScorekeepingAppAllowed('HRN2026', self::APP_USER));
+
+            DBQuery("UPDATE uo_season SET scorekeeping_app=2 WHERE season_id='HRN2026'");
+            $this->assertTrue(ScorekeepingAppAllowed('HRN2026', 'nobody'));
+            $this->assertFalse(ScorekeepingAppAllowed('NOSEASONXYZ9999', null));
+        } finally {
+            DBQuery("DELETE FROM uo_userproperties WHERE userid='" . self::APP_USER . "'");
+            DBQuery("UPDATE uo_season SET scorekeeping_app=0 WHERE season_id='HRN2026'");
+        }
+    }
+
+    public function testCanSetUpScorekeepingAppNeedsACurrentEventThatAdmitsTheUser(): void
+    {
+        if (!function_exists('CanSetUpScorekeepingApp')) {
+            $this->markTestSkipped('The SUT has no scorekeeping_app event setting.');
+        }
+        LegacyApp::loadUserFunctions();
+        DBQuery("INSERT INTO uo_users (userid, name) VALUES ('" . self::APP_USER . "', 'App User')");
+        try {
+            $this->assertFalse(CanSetUpScorekeepingApp(), 'anonymous');
+
+            SetUserSessionData(self::APP_USER);
+            $this->assertFalse(CanSetUpScorekeepingApp(), 'off');
+
+            DBQuery("UPDATE uo_season SET scorekeeping_app=1 WHERE season_id='HRN2026'");
+            ClearSeasonRuntimeCache();
+            $this->assertFalse(CanSetUpScorekeepingApp(), 'event admins, not one');
+            DBQuery("INSERT INTO uo_userproperties (userid, name, value) VALUES ('" . self::APP_USER . "', 'userrole', 'seasonadmin:HRN2026')");
+            SetUserSessionData(self::APP_USER);
+            $this->assertTrue(CanSetUpScorekeepingApp(), 'event admins, is one');
+
+            DBQuery("DELETE FROM uo_userproperties WHERE userid='" . self::APP_USER . "'");
+            SetUserSessionData(self::APP_USER);
+            DBQuery("UPDATE uo_season SET scorekeeping_app=2 WHERE season_id='HRN2026'");
+            ClearSeasonRuntimeCache();
+            $this->assertTrue(CanSetUpScorekeepingApp(), 'all logged-in users');
+
+            DBQuery("UPDATE uo_season SET iscurrent=0 WHERE season_id='HRN2026'");
+            ClearSeasonRuntimeCache();
+            $this->assertFalse(CanSetUpScorekeepingApp(), 'not a current event');
+        } finally {
+            DBQuery("UPDATE uo_season SET iscurrent=1, scorekeeping_app=0 WHERE season_id='HRN2026'");
+            DBQuery("DELETE FROM uo_userproperties WHERE userid='" . self::APP_USER . "'");
+            DBQuery("DELETE FROM uo_users WHERE userid='" . self::APP_USER . "'");
+        }
     }
 
     public function testAddSetDeleteSeasonRoundTrip(): void

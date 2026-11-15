@@ -50,6 +50,30 @@ final class ScorekeepingApiAuthTest extends ScorekeepingApiTestCase
         self::assertError(self::get(self::ENTRY, self::auth(self::TOKEN_USER, self::LINK_OTHER_GAME)), 403, 'game_not_covered');
     }
 
+    public function testEventSettingDecidesWhoseAppTokensWork(): void
+    {
+        if (!self::sutHasAppSetting()) {
+            $this->markTestSkipped('The SUT has no scorekeeping_app event setting.');
+        }
+        $this->assertSame(200, self::get(self::ENTRY, self::auth(self::TOKEN_KEEPER))['status'], 'all logged-in users');
+
+        DBQuery("UPDATE uo_season SET scorekeeping_app=0 WHERE season_id='HRN2026'");
+        foreach ([self::TOKEN_INSTALL, self::TOKEN_EVENT, self::TOKEN_USER] as $token) {
+            self::assertError(self::get(self::ENTRY, self::auth($token)), 403, 'scorekeeping_app_not_allowed');
+        }
+        self::assertError(self::get(self::DISCOVERY), 403, 'scorekeeping_app_not_allowed');
+
+        DBQuery("UPDATE uo_season SET scorekeeping_app=1 WHERE season_id='HRN2026'");
+        foreach ([self::TOKEN_INSTALL, self::TOKEN_EVENT, self::TOKEN_USER] as $token) {
+            $this->assertSame(200, self::get(self::ENTRY, self::auth($token))['status'], 'event admins: admin-issued and superadmin tokens');
+        }
+        self::assertError(self::get(self::ENTRY, self::auth(self::TOKEN_KEEPER)), 403, 'scorekeeping_app_not_allowed');
+        self::assertError(self::get(self::DISCOVERY, self::auth(self::TOKEN_KEEPER)), 403, 'scorekeeping_app_not_allowed');
+
+        DBQuery("INSERT INTO uo_userproperties (userid, name, value) VALUES ('" . self::KEEPER . "', 'userrole', 'seasonadmin:HRN2026')");
+        $this->assertSame(200, self::get(self::ENTRY, self::auth(self::TOKEN_KEEPER))['status'], 'event admin of the game event');
+    }
+
     public function testNoLinkIsRefused(): void
     {
         foreach ([self::DISCOVERY, self::ENTRY] as $path) {

@@ -17,7 +17,9 @@ use PHPUnit\Framework\TestCase;
  * Fixture: game 701 (Tampere Tempest 301 at home against Helsinki Heat 300)
  * and game 700 are moved to today in the event's timezone so the scorekeeping
  * links cover them; everything is restored in tearDown(). App tokens use ids
- * 910-914 and links 920-923.
+ * 910-915 and links 920-923. TOKEN_KEEPER belongs to KEEPER, a user without
+ * roles. When the SUT has the scorekeeping_app event setting, the event allows
+ * all logged-in users.
  */
 abstract class ScorekeepingApiTestCase extends TestCase
 {
@@ -28,6 +30,8 @@ abstract class ScorekeepingApiTestCase extends TestCase
     protected const TOKEN_EVENT = 'sk-event-token';
     protected const TOKEN_OTHER_EVENT = 'sk-other-event-token';
     protected const TOKEN_USER = 'sk-user-token';
+    protected const TOKEN_KEEPER = 'sk-keeper-token';
+    protected const KEEPER = 'skapi-keeper';
     protected const ID_INSTALL = 910;
     protected const LINK_GAME = 'cccccccccccccccccccccccccccc0701';
     protected const LINK_FIELD = 'cccccccccccccccccccccccccccc0501';
@@ -78,6 +82,17 @@ abstract class ScorekeepingApiTestCase extends TestCase
         return $has;
     }
 
+    /** Whether the SUT has the uo_season.scorekeeping_app event setting. */
+    protected static function sutHasAppSetting(): bool
+    {
+        static $has = null;
+        if ($has === null) {
+            $has = self::dbCount("SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='uo_season' AND COLUMN_NAME='scorekeeping_app'") > 0;
+        }
+        return $has;
+    }
+
     /** Skips only when the SUT answers but does not list the endpoints; a 5xx fails the case. */
     private static function sutHasEndpoints(): bool
     {
@@ -108,6 +123,7 @@ abstract class ScorekeepingApiTestCase extends TestCase
             [912, self::TOKEN_EVENT, 'season', self::SEASON, 0],
             [913, self::TOKEN_OTHER_EVENT, 'season', 'OTHER2026', 0],
             [914, self::TOKEN_USER, 'user', 'admin', 0],
+            [915, self::TOKEN_KEEPER, 'user', self::KEEPER, 0],
         ] as [$id, $token, $scope, $scopeId, $revoked]) {
             DBQuery(sprintf(
                 "INSERT INTO uo_api_token (token_id, token_hash, token_value, label, scope_type, scope_id, revoked)
@@ -119,6 +135,10 @@ abstract class ScorekeepingApiTestCase extends TestCase
                 $scopeId === null ? 'NULL' : "'" . $scopeId . "'",
                 $revoked,
             ));
+        }
+        DBQuery("INSERT INTO uo_users (userid, name) VALUES ('" . self::KEEPER . "', 'Keeper')");
+        if (self::sutHasAppSetting()) {
+            DBQuery("UPDATE uo_season SET scorekeeping_app=2 WHERE season_id='HRN2026'");
         }
         foreach ([
             [920, self::LINK_GAME, 701, 'NULL'],
@@ -145,6 +165,11 @@ abstract class ScorekeepingApiTestCase extends TestCase
         DBQuery("DELETE FROM uo_api_rate_limit");
         DBQuery("DELETE FROM uo_scorekeeper_token WHERE token_id BETWEEN 920 AND 929");
         DBQuery("DELETE FROM uo_api_token WHERE token_id BETWEEN 910 AND 919");
+        DBQuery("DELETE FROM uo_userproperties WHERE userid='" . self::KEEPER . "'");
+        DBQuery("DELETE FROM uo_users WHERE userid='" . self::KEEPER . "'");
+        if (self::sutHasAppSetting()) {
+            DBQuery("UPDATE uo_season SET scorekeeping_app=0 WHERE season_id='HRN2026'");
+        }
         DBQuery("DELETE FROM uo_api_receipt WHERE game IN (700, 701)");
         DBQuery("DELETE FROM uo_event_log WHERE category='security' AND description='invalid scorekeeping link'");
         DBQuery("DELETE FROM uo_setting WHERE name='DisableScoresheetHistory'");
