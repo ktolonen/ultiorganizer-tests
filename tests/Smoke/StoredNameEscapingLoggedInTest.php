@@ -37,6 +37,17 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         DBQuery("UPDATE uo_pool SET name=CONCAT(name, '$m') WHERE pool_id=200");
         DBQuery("UPDATE uo_location SET name=CONCAT(name, '$m') WHERE id=400");
         DBQuery("INSERT INTO uo_club (club_id, name, valid) VALUES (953, 'Harness Club$m', 1)");
+        // A pool with teams and no games, so the games preview has something to generate.
+        DBQuery(
+            "INSERT INTO uo_pool (pool_id, name, ordering, visible, continuingpool, placementpool, teams, mvgames,
+                timeoutlen, halftime, winningscore, played, timeouts, timeoutsper, timeoutsovertime, timeoutstimecap,
+                betweenpointslen, series, type, color, forfeitscore, forfeitagainst, drawsallowed)
+             SELECT 9220, 'Preview Pool', '9', visible, 0, 0, 2, mvgames,
+                timeoutlen, halftime, winningscore, 0, timeouts, timeoutsper, timeoutsovertime, timeoutstimecap,
+                betweenpointslen, series, 1, color, forfeitscore, forfeitagainst, drawsallowed
+             FROM uo_pool WHERE pool_id=200",
+        );
+        DBQuery("INSERT INTO uo_team_pool (team, pool, rank) VALUES (300, 9220, 1), (301, 9220, 2)");
     }
 
     protected function tearDown(): void
@@ -50,6 +61,8 @@ final class StoredNameEscapingLoggedInTest extends TestCase
         DBQuery("UPDATE uo_pool SET name='Pool A' WHERE pool_id=200");
         DBQuery("UPDATE uo_location SET name=" . '\'Harness Field Complex\'' . " WHERE id=400");
         DBQuery("DELETE FROM uo_club WHERE club_id=953");
+        DBQuery("DELETE FROM uo_team_pool WHERE pool=9220");
+        DBQuery("DELETE FROM uo_pool WHERE pool_id=9220");
         self::flushQueryCaches();
         LegacyApp::closeDatabaseConnection();
     }
@@ -62,6 +75,7 @@ final class StoredNameEscapingLoggedInTest extends TestCase
             'event teams (escaped)' => ['/index.php?view=admin/seasonteams&season=HRN2026&series=100'],
             // Pool, team and field names of the scheduling and team-selection editors.
             'select teams' => ['/index.php?view=admin/select_teams&series=100'],
+            'pool games' => ['/index.php?view=admin/poolgames&season=HRN2026&series=100&pool=200'],
             'event standings and moves' => ['/index.php?view=admin/seasonstandings&season=HRN2026&series=100'],
             // Club names inside a <script> string literal.
             'enroll team' => ['/index.php?view=user/enrollteam&season=HRN2026'],
@@ -99,6 +113,41 @@ final class StoredNameEscapingLoggedInTest extends TestCase
 
         $this->assertStringContainsString('Harness Field Complex&lt;x-harness-mark&gt;', $body);
         $this->assertStringNotContainsString(self::MARKER, $body);
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, string>}> */
+    public static function postedPages(): array
+    {
+        return [
+            'generated games preview' => ['/index.php?view=admin/poolgames&season=HRN2026&series=100&pool=9220', ['fakegenerate' => '1', 'rounds' => '1']],
+            'missing spirit by pool' => ['/index.php?view=admin/spirit&season=HRN2026', ['missingsotgpool' => 'search']],
+            'missing spirit by division' => ['/index.php?view=admin/spirit&season=HRN2026', ['missingsotgdiv' => 'search']],
+        ];
+    }
+
+    /** @param array<string, string> $fields */
+    #[DataProvider('postedPages')]
+    public function testNamesInPostedResultsAreEscaped(string $path, array $fields): void
+    {
+        // The positive precondition below keeps a result that omits the names from passing.
+        $body = self::post($path, $fields);
+
+        $this->assertStringContainsString('x-harness-mark', $body, 'the result lists a marked name');
+        $this->assertStringNotContainsString(self::MARKER, $body);
+    }
+
+    /** @param array<string, string> $fields */
+    private static function post(string $path, array $fields): string
+    {
+        self::flushQueryCaches();
+        [$status, $body] = self::request(
+            $path,
+            'POST',
+            ['Cookie: ' . self::sessionCookie(), 'Content-Type: application/x-www-form-urlencoded'],
+            http_build_query($fields),
+        );
+        self::assertStringContainsString(' 200 ', $status, $path);
+        return $body;
     }
 
     private static function get(string $path): string

@@ -251,6 +251,30 @@ final class ScoresheetPageTest extends TestCase
         $this->assertMatchesRegularExpression(self::MISMATCH_WARNING, $body);
     }
 
+    public function testEmptySheetOfAFinishedGameKeepsItsResultWithoutAMismatchWarning(): void
+    {
+        DBQuery(sprintf("UPDATE uo_game SET hasstarted=1, homescore=5, visitorscore=3 WHERE game_id=%d", self::GAME));
+        self::flushQueryCaches();
+
+        $body = self::post(['save' => '1', 'secretary' => 'Scorekeeper A', 'history_token' => (string) self::fetchToken()]);
+
+        $game = self::gameRow();
+        $this->assertSame([5, 3, 0], [(int) $game['homescore'], (int) $game['visitorscore'], (int) $game['isongoing']]);
+        $this->assertDoesNotMatchRegularExpression(self::MISMATCH_WARNING, $body);
+    }
+
+    public function testSheetOfAnOngoingGameFinalizesItsResult(): void
+    {
+        DBQuery(sprintf("UPDATE uo_game SET hasstarted=1, isongoing=1, homescore=0, visitorscore=0 WHERE game_id=%d", self::GAME));
+        self::flushQueryCaches();
+
+        $body = self::post(self::oneHomePoint());
+
+        $game = self::gameRow();
+        $this->assertSame([1, 0, 0], [(int) $game['homescore'], (int) $game['visitorscore'], (int) $game['isongoing']]);
+        $this->assertDoesNotMatchRegularExpression(self::MISMATCH_WARNING, $body);
+    }
+
     public function testSheetOfAFinishedGameThatMatchesTheResultShowsNoResultLink(): void
     {
         DBQuery(sprintf("UPDATE uo_game SET hasstarted=1, homescore=1, visitorscore=0 WHERE game_id=%d", self::GAME));

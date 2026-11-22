@@ -307,6 +307,51 @@ final class ScoreTapFlowTest extends TestCase
         $this->assertStringContainsString(' 200 ', $status);
     }
 
+    // --- a draw in a playoff pool ---
+
+    public function testSavingADrawWarnsOnlyInAPlayoffPool(): void
+    {
+        $save = ['home' => '9', 'away' => '9', 'save' => '1'];
+        $url = '/scorekeeper/index.php?view=addresult&game=' . self::GAME;
+
+        [, $roundRobin] = $this->post($url, $save);
+        $this->assertSame([9, 9], array_slice(self::state(), 0, 2));
+        $baseline = substr_count($roundRobin, "class='warning'");
+
+        $this->setPoolType(2);
+        [, $playoff] = $this->post($url, $save);
+        $this->assertSame($baseline + 1, substr_count($playoff, "class='warning'"));
+
+        // Contrast: a decided game in the same playoff pool does not warn.
+        [, $decided] = $this->post($url, ['home' => '10', 'away' => '9', 'save' => '1']);
+        $this->assertSame($baseline, substr_count($decided, "class='warning'"));
+    }
+
+    public function testEndGameConfirmationWarnsAboutADrawOnlyInAPlayoffPool(): void
+    {
+        DBQuery(sprintf("UPDATE uo_game SET homescore=9, visitorscore=9, isongoing=1, hasstarted=1 WHERE game_id=%d", self::GAME));
+        $url = '/scorekeeper/index.php?view=endgame&game=' . self::GAME;
+        self::flushQueryCaches();
+
+        [, $roundRobin] = $this->get($url);
+        $baseline = substr_count($roundRobin, "class='warning'");
+
+        $this->setPoolType(2);
+        [, $playoff] = $this->get($url);
+        $this->assertSame($baseline + 1, substr_count($playoff, "class='warning'"));
+
+        DBQuery(sprintf("UPDATE uo_game SET homescore=10 WHERE game_id=%d", self::GAME));
+        self::flushQueryCaches();
+        [, $decided] = $this->get($url);
+        $this->assertSame($baseline, substr_count($decided, "class='warning'"));
+    }
+
+    private function setPoolType(int $type): void
+    {
+        DBQuery("UPDATE uo_pool SET type=$type WHERE pool_id=200");
+        self::flushQueryCaches();
+    }
+
     // --- helpers ---
 
     /** @return array{0: string, 1: string, 2: array<int, string>} */
@@ -358,6 +403,7 @@ final class ScoreTapFlowTest extends TestCase
 
     private static function restore(): void
     {
+        DBQuery("UPDATE uo_pool SET type=1 WHERE pool_id=200");
         DBQuery("DELETE FROM uo_scorekeeper_token");
         DBQuery("DELETE FROM uo_scorekeeper_grant");
         DBQuery("UPDATE uo_season SET anonymous_scorekeeping=0, hide_time_on_scoresheet=0 WHERE season_id='HRN2026'");
@@ -380,7 +426,7 @@ final class ScoreTapFlowTest extends TestCase
 
     private static function flushQueryCaches(): void
     {
-        foreach (['db_query_value', 'db_query_array', 'db_query_row', 'db_query_rowcount'] as $ns) {
+        foreach (['db_query_value', 'db_query_array', 'db_query_row', 'db_query_rowcount', 'pool_info'] as $ns) {
             if (function_exists('CacheForgetPersistent')) {
                 CacheForgetPersistent($ns);
             }

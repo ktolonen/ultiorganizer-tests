@@ -167,6 +167,39 @@ final class AdminWorkflowGuardsTest extends TestCase
         $this->assertSame($baseline, substr_count($decided, "class='warning'"));
     }
 
+    // --- poolmoves ---
+
+    public function testPoolMovesDeleteWarnsWithTheNameGamesStillUseInBothPoolLayouts(): void
+    {
+        $this->createPool(self::TARGET_POOL, 1, 0);
+        // Pool type 1 posts "from:placing"; the other layouts post "from,placing" pairs joined by ":".
+        foreach ([[1, '200:1'], [2, '200,1']] as [$type, $id]) {
+            DBQuery("UPDATE uo_pool SET type=$type WHERE pool_id=200");
+            $schedulingId = $this->addMove(200, 1, self::TARGET_POOL, 'Winner of Used');
+            DBQuery("UPDATE uo_game SET scheduling_name_home=$schedulingId WHERE game_id=701");
+            self::flushQueryCaches();
+
+            [, $body] = $this->post(
+                '/index.php?view=admin/poolmoves&season=HRN2026&series=100&pool=200',
+                ['remove_x' => '1', 'hiddenDeleteId' => $id, 'backurl' => ''],
+            );
+
+            $this->assertSame(0, (int) DBQueryToValueUncached("SELECT COUNT(*) FROM uo_moveteams WHERE frompool=200 AND fromplacing=1"), "type $type");
+            $this->assertMatchesRegularExpression("/<p class='warning'>[^<]*Winner of Used[^<]*<\\/p>/", $body, "type $type");
+
+            // Contrast: once no game uses the name, deleting a move does not warn about it.
+            DBQuery("UPDATE uo_game SET scheduling_name_home=NULL WHERE game_id=701");
+            $this->addMove(200, 1, self::TARGET_POOL, 'Winner of Used');
+            [, $body] = $this->post(
+                '/index.php?view=admin/poolmoves&season=HRN2026&series=100&pool=200',
+                ['remove_x' => '1', 'hiddenDeleteId' => $id, 'backurl' => ''],
+            );
+            $this->assertSame(0, (int) DBQueryToValueUncached("SELECT COUNT(*) FROM uo_moveteams WHERE frompool=200 AND fromplacing=1"), "type $type");
+            $this->assertStringNotContainsString('Winner of Used', $body, "type $type");
+            DBQuery("DELETE FROM uo_scheduling_name WHERE name='Winner of Used'");
+        }
+    }
+
     // --- add forms from a division ---
 
     public function testAddTeamAndAddPoolFormsOpenFromADivision(): void
