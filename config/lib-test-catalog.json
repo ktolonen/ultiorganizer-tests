@@ -458,7 +458,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "98.7% line / 100% fn (own test class). Remaining: the 403 'forbidden' guard in ScorekeepingApiWrite (an actor whose link covers the game always holds the edit rights, so it is a race-only defence), the duplicate-number retry in ScorekeeperAddGoal (needs two concurrent connections), and the deadlock retry fall-through. Tests skip when the SUT lacks the file or DB version 104.",
+      "triage_notes": "98.7% line / 100% fn (own test class). Remaining: the 403 'forbidden' guard in ScorekeepingApiWrite (an actor whose link covers the game always holds the edit rights, so it is a race-only defence), the duplicate-number retry in ScorekeeperAddGoal (needs two concurrent connections), and the deadlock retry fall-through. Tests skip when the SUT lacks the file or DB version 104. expected_behavior_changed (SUT 96846a1). Discovery returns upcoming details for game and reservation links outside their game day, and null when games are available or the link is unknown.",
       "notes": "",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/scorekeepingapi.functions.php",
       "line_target": 95

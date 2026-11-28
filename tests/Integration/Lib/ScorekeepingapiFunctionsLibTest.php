@@ -857,6 +857,8 @@ final class ScorekeepingapiFunctionsLibTest extends TestCase
         try {
             $found = ScorekeeperDiscoverGames('HRN2026', 9930);
             $this->assertNull($found['available_from']);
+            $this->assertArrayHasKey('upcoming', $found);
+            $this->assertNull($found['upcoming']);
             $this->assertCount(1, $found['games']);
             $game = $found['games'][0];
             $this->assertSame(701, $game['game_id']);
@@ -887,16 +889,36 @@ final class ScorekeepingapiFunctionsLibTest extends TestCase
         try {
             // Game 701 is far in the past, so the link covers nothing today.
             $byGame = ScorekeeperDiscoverGames('HRN2026', 9930);
-            $this->assertSame(['games' => [], 'available_from' => '2026-06-01'], $byGame);
+            $this->assertSame([
+                'games' => [],
+                'available_from' => '2026-06-01',
+                'upcoming' => [
+                    'time' => '2026-06-01 14:00:00',
+                    'field' => '2',
+                    'location' => 'Harness Field Complex',
+                    'home' => 'Tampere Tempest',
+                    'away' => 'Helsinki Heat',
+                ],
+            ], $byGame);
 
             DBQuery("INSERT INTO uo_scorekeeper_token (token_id, token, reservation) VALUES (9934, 'eeeeeeeeeeeeeeeeeeeeeeeeeeee0501', 501)");
             ScorekeeperApiActor(0, 0);
             $_SESSION = [];
             ScorekeeperApiActor(9934, 9931);
             self::flushCaches();
-            $this->assertSame(['games' => [], 'available_from' => '2026-06-01'], ScorekeeperDiscoverGames('HRN2026', 9934), 'by reservation');
+            $this->assertSame([
+                'games' => [],
+                'available_from' => '2026-06-01',
+                'upcoming' => [
+                    'time' => '2026-06-01 14:00:00',
+                    'field' => '2',
+                    'location' => 'Harness Field Complex',
+                    'home' => null,
+                    'away' => null,
+                ],
+            ], ScorekeeperDiscoverGames('HRN2026', 9934), 'by reservation');
 
-            $this->assertSame(['games' => [], 'available_from' => null], ScorekeeperDiscoverGames('HRN2026', 99999), 'an unknown link');
+            $this->assertSame(['games' => [], 'available_from' => null, 'upcoming' => null], ScorekeeperDiscoverGames('HRN2026', 99999), 'an unknown link');
         } finally {
             $this->finishLink();
         }
