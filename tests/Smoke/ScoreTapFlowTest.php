@@ -46,6 +46,41 @@ final class ScoreTapFlowTest extends TestCase
         LegacyApp::closeDatabaseConnection();
     }
 
+    public function testMixedRatioOpeningCanBeSavedWithoutChoosingFirstOffence(): void
+    {
+        $url = '/scorekeeper/index.php?view=addfirstoffence&game=' . self::GAME;
+        [, $body] = $this->get($url);
+        $this->assertStringNotContainsString("name='mixed_ratio_opening'", $body);
+
+        $pool = DBQueryToRowUncached("SELECT players_per_side, mixed_ratio_rule, majority_pull FROM uo_pool WHERE pool_id=200");
+        DBQuery("UPDATE uo_pool SET players_per_side=5, mixed_ratio_rule=1, majority_pull=1 WHERE pool_id=200");
+        self::flushQueryCaches();
+        try {
+            [, $body] = $this->get($url);
+            $this->assertStringContainsString("name='mixed_ratio_opening'", $body);
+            $this->assertStringContainsString("name='shown_mixed_players' value='5'", $body);
+            $this->assertStringContainsString("<option value='' disabled selected='selected'>", $body);
+
+            [$status, , $headers] = $this->post($url, [
+                'save' => '1', 'mixed_ratio_opening' => 'M',
+                'shown_mixed_ratio' => '', 'shown_mixed_players' => '5',
+            ]);
+            $this->assertStringContainsString(' 302 ', $status);
+            $this->assertSame('?view=addscoresheet&game=' . self::GAME, self::header($headers, 'Location'));
+            $this->assertSame('M', DBQueryToValueUncached("SELECT mixed_ratio_opening FROM uo_game WHERE game_id=701"));
+            self::flushQueryCaches();
+            $this->assertNull(GameIsFirstOffenceHome(self::GAME));
+        } finally {
+            DBQuery("UPDATE uo_game SET mixed_ratio_opening=NULL WHERE game_id=701");
+            DBQuery(sprintf(
+                "UPDATE uo_pool SET players_per_side=%d, mixed_ratio_rule=%d, majority_pull=%d WHERE pool_id=200",
+                $pool['players_per_side'],
+                $pool['mixed_ratio_rule'],
+                $pool['majority_pull'],
+            ));
+        }
+    }
+
     // --- score taps ---
 
     public function testTapsSaveAtOnceAndRedirectBackToTheResultPage(): void

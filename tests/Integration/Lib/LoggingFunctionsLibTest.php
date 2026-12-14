@@ -455,12 +455,18 @@ final class LoggingFunctionsLibTest extends TestCase
         $this->assertArrayHasKey('visits', $row);
     }
 
-    public function testLogGetPageLoadsReturnsArray(): void
+    public function testLogGetPageLoadsSortsPagesByDescendingCount(): void
     {
-        // uo_pageload_counter starts empty and every earlier test's 'harness_test_*' pages are
-        // cleaned up in tearDown, so no rows exist by the time this test runs.
-        $results = LogGetPageLoads();
-        $this->assertSame([], $results);
+        DBQuery("INSERT INTO uo_pageload_counter (page, loads) VALUES
+            ('harness_test_load_low', 2), ('harness_test_load_high', 5)");
+        $results = array_values(array_filter(
+            LogGetPageLoads(),
+            static fn(array $row) => in_array($row['page'], ['harness_test_load_low', 'harness_test_load_high'], true),
+        ));
+        $this->assertSame([
+            ['page' => 'harness_test_load_high', 'loads' => '5'],
+            ['page' => 'harness_test_load_low', 'loads' => '2'],
+        ], $results);
     }
 
     // --- LogResetVisitorCounter / LogResetPageLoadCounter ---

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
+use UltiorganizerHarness\Support\LegacyApp;
 
 /**
  * Content contract for the public gameplay replay page.
@@ -63,6 +64,36 @@ final class GameplayPageContentTest extends TestCase
             $body,
             'cap events must not be attributed to the home or away team',
         );
+    }
+
+    public function testMixedRatioReplayLabelsOnlyPointsWithKnownRunningScores(): void
+    {
+        LegacyApp::resetRequestState();
+        LegacyApp::loadLibFilesUsingProfile(['game.functions.php'], 'pool_stack');
+        $game = DBQueryToRowUncached("SELECT homescore, visitorscore, mixed_ratio_players, mixed_ratio_opening FROM uo_game WHERE game_id=700");
+        DBQuery("UPDATE uo_game SET mixed_ratio_players=7, mixed_ratio_opening='F' WHERE game_id=700");
+        try {
+            // The fixture records four goals but the official result accounts for 26 points.
+            $ratioLabel = "~<abbr title='[^']+'>([34])[FN] / ([34])M</abbr>~";
+            CacheForgetPersistent('db_query_row');
+            $this->assertDoesNotMatchRegularExpression($ratioLabel, self::fetchGameplayBody());
+
+            DBQuery("UPDATE uo_game SET homescore=2, visitorscore=2 WHERE game_id=700");
+            CacheForgetPersistent('db_query_row');
+            preg_match_all($ratioLabel, self::fetchGameplayBody(), $labels);
+            $this->assertSame(['4', '3', '3', '4'], $labels[1]);
+            $this->assertSame(['3', '4', '4', '3'], $labels[2]);
+        } finally {
+            DBQuery(sprintf(
+                "UPDATE uo_game SET homescore=%d, visitorscore=%d, mixed_ratio_players=%s, mixed_ratio_opening=%s WHERE game_id=700",
+                $game['homescore'],
+                $game['visitorscore'],
+                $game['mixed_ratio_players'] === null ? 'NULL' : (string) (int) $game['mixed_ratio_players'],
+                $game['mixed_ratio_opening'] === null ? 'NULL' : "'" . DBEscapeString($game['mixed_ratio_opening']) . "'",
+            ));
+            CacheForgetPersistent('db_query_row');
+            LegacyApp::closeDatabaseConnection();
+        }
     }
 
     private static function fetchGameplayBody(): string

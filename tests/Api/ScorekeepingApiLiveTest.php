@@ -381,6 +381,53 @@ final class ScorekeepingApiLiveTest extends ScorekeepingApiTestCase
         $this->assertSame(4, self::stored()['spirit']);
     }
 
+    public function testMixedRatioEntryContextFreezesRulesAtFirstScoreTap(): void
+    {
+        $initial = self::entryContext();
+        $this->assertArrayNotHasKey('mixed_ratio', $initial['rules']);
+        $this->assertArrayNotHasKey('opening_majority', $initial['metadata']);
+
+        $pool = DBQueryToRowUncached("SELECT players_per_side, mixed_ratio_rule, majority_pull FROM uo_pool WHERE pool_id=200");
+        DBQuery("UPDATE uo_pool SET players_per_side=5, mixed_ratio_rule=1, majority_pull=1 WHERE pool_id=200");
+        self::flushQueryCaches();
+        try {
+            $five = ['rule' => 'rule_a', 'players_per_side' => 5, 'majority_pull' => true];
+            $path = '/api/v1/games/' . self::GAME . '/entry-context';
+            $response = self::get($path);
+            $this->assertSame(200, $response['status'], $response['raw']);
+            $etag = $response['headers']['etag'];
+            $before = $response['json']['data'];
+            $this->assertSame($five, $before['rules']['mixed_ratio']);
+            $this->assertArrayHasKey('opening_majority', $before['metadata']);
+            $this->assertNull($before['metadata']['opening_majority']);
+
+            DBQuery("UPDATE uo_game SET mixed_ratio_opening='F' WHERE game_id=701");
+            self::flushQueryCaches();
+            $response = self::get($path, self::auth() + ['If-None-Match' => $etag]);
+            $this->assertSame(200, $response['status'], $response['raw']);
+            $this->assertNotSame($etag, $response['headers']['etag']);
+            $this->assertSame('female_matching', $response['json']['data']['metadata']['opening_majority']);
+
+            $tap = self::live('POST', 'score-taps', ['side' => 'home', 'delta' => 1], 'ratio-tap');
+            $this->assertSame(200, $tap['status'], $tap['raw']);
+            $this->assertSame(1, $tap['json']['data']['result']['home']);
+
+            DBQuery("UPDATE uo_pool SET players_per_side=7, majority_pull=0 WHERE pool_id=200");
+            self::flushQueryCaches();
+            $ongoing = self::entryContext();
+            $this->assertSame($five, $ongoing['rules']['mixed_ratio']);
+            $this->assertSame('female_matching', $ongoing['metadata']['opening_majority']);
+        } finally {
+            DBQuery("UPDATE uo_game SET mixed_ratio_players=NULL, mixed_ratio_pull=0, mixed_ratio_opening=NULL WHERE game_id=701");
+            DBQuery(sprintf(
+                "UPDATE uo_pool SET players_per_side=%d, mixed_ratio_rule=%d, majority_pull=%d WHERE pool_id=200",
+                $pool['players_per_side'],
+                $pool['mixed_ratio_rule'],
+                $pool['majority_pull'],
+            ));
+        }
+    }
+
     public function testScoreTapsMoveTheStoredScore(): void
     {
         $plus = self::live('POST', 'score-taps', ['side' => 'home', 'delta' => 1], 'tap-1');

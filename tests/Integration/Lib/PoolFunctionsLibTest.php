@@ -817,6 +817,23 @@ final class PoolFunctionsLibTest extends TestCase
 
     // --- PoolFromPoolTemplate ---
 
+    public function testPoolPlayingFormatRequiresFiveOrSevenPlayersForRuleA(): void
+    {
+        $format = ['players_per_side' => '7', 'mixed_ratio_rule' => '1', 'majority_pull' => '1'];
+        $this->assertSame(
+            ['players_per_side' => 7, 'mixed_ratio_rule' => 1, 'majority_pull' => 1],
+            PoolPlayingFormat($format),
+        );
+        $this->assertSame(
+            ['players_per_side' => 0, 'mixed_ratio_rule' => 0, 'majority_pull' => 0],
+            PoolPlayingFormat(['players_per_side' => '6'] + $format),
+        );
+        $this->assertSame(
+            ['players_per_side' => 7, 'mixed_ratio_rule' => 0, 'majority_pull' => 0],
+            PoolPlayingFormat(['mixed_ratio_rule' => '0'] + $format),
+        );
+    }
+
     public function testPoolFromPoolTemplateCreatesPool(): void
     {
         // First create a template
@@ -826,6 +843,7 @@ final class PoolFunctionsLibTest extends TestCase
             'addscore' => 0, 'halftimescore' => 0, 'timeouts' => 2, 'timeoutsper' => 'half',
             'timeoutsovertime' => 1, 'timeoutstimecap' => 'soft', 'betweenpointslen' => 90,
             'continuingpool' => 0, 'mvgames' => 0, 'type' => 1, 'ordering' => '1',
+            'players_per_side' => 5, 'mixed_ratio_rule' => 1, 'majority_pull' => 1,
             'teams' => 4, 'timeslot' => 0, 'forfeitagainst' => 0, 'forfeitscore' => 15,
         ];
         $tplId = (int) AddPoolTemplate($tplParams);
@@ -834,11 +852,15 @@ final class PoolFunctionsLibTest extends TestCase
         $newPoolId = (int) PoolFromPoolTemplate(100, 'Generated Pool', '99', $tplId);
         $this->assertGreaterThan(0, $newPoolId);
 
-        $info = PoolInfo($newPoolId);
-        $this->assertSame('Generated Pool', $info['name']);
-
-        // Clean up
-        DBQuery(sprintf("DELETE FROM uo_pool WHERE pool_id=%d", $newPoolId));
+        try {
+            $info = PoolInfo($newPoolId);
+            $this->assertSame('Generated Pool', $info['name']);
+            $this->assertSame([5, 1, 1], array_map('intval', [
+                $info['players_per_side'], $info['mixed_ratio_rule'], $info['majority_pull'],
+            ]));
+        } finally {
+            DBQuery(sprintf("DELETE FROM uo_pool WHERE pool_id=%d", $newPoolId));
+        }
         DeletePoolTemplate($tplId);
         $this->createdTemplateIds = array_diff($this->createdTemplateIds, [$tplId]);
     }
@@ -2056,6 +2078,25 @@ final class PoolFunctionsLibTest extends TestCase
         } finally {
             $this->dropPlayoffTree($poolId, $chain ?: $this->followerChain($poolId));
         }
+    }
+
+    public function testPlayoffTemplateRendersAValidMovementAndRejectsDuplicatePositions(): void
+    {
+        $layout = json_decode(
+            file_get_contents(LegacyApp::sutRoot() . '/cust/default/layouts/2_teams_1_rounds.json'),
+            true,
+            32,
+            JSON_THROW_ON_ERROR,
+        );
+        $layout['moves'] = [[2, 1]];
+        $html = RenderPlayoffTemplate($layout);
+        $this->assertStringContainsString("<!-- corresponding moves:\n2 1\n-->", $html);
+        $this->assertStringContainsString('>[game 1/1]</td>', $html);
+
+        $layout['moves'] = [[2, 2]];
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Each movement must contain every team position exactly once.');
+        RenderPlayoffTemplate($layout);
     }
 
     public function testGeneratePlayoffPoolsFollowsTheLayoutMovesAndAddsSpecialRankingForFourTeams(): void

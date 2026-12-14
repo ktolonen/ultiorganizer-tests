@@ -21,6 +21,65 @@ final class GameFunctionsLibTest extends TestCase
     /** @var int[] game IDs created during a test, deleted in tearDown */
     private array $createdGameIds = [];
 
+    public function testMixedRatioOpeningRejectsStaleEditsAndAppearsInHistory(): void
+    {
+        $gameId = $this->createTempGame();
+        DBQuery("UPDATE uo_game SET hasstarted=1, isongoing=1, mixed_ratio_players=7, mixed_ratio_pull=1 WHERE game_id=$gameId");
+        self::flushQueryCaches();
+        try {
+            $this->assertTrue(GameSetMixedRatioOpening($gameId, 'F', null, 7));
+            self::flushQueryCaches();
+
+            $this->assertFalse(GameSetMixedRatioOpening($gameId, 'M', null, 7));
+            $this->assertFalse(GameSetMixedRatioOpening($gameId, 'M', 'F', 5));
+            $snapshot = ScoresheetHistoryBuildSnapshot($gameId);
+            $this->assertSame([
+                'frozen_players' => 7, 'frozen_pull' => true, 'opening' => 'F',
+                'players' => 7, 'pull' => true,
+            ], $snapshot['game']['mixed_ratio']);
+
+            $detail = DBQueryToValueUncached("SELECT detail FROM uo_scoresheet_history WHERE game=$gameId AND target='mixed_ratio'");
+            $this->assertSame(['opening' => 'F', 'players' => 7], json_decode((string) $detail, true));
+
+            $this->assertTrue(GameSetMixedRatioOpening($gameId, null, 'F', 7));
+            self::flushQueryCaches();
+            $this->assertNull(GameMixedRatio(GameResult($gameId))['opening']);
+        } finally {
+            DBQuery("DELETE FROM uo_scoresheet_history WHERE game=$gameId");
+        }
+    }
+
+    public function testMixedRatioMajorityUsesAbbaForEitherOpeningGroup(): void
+    {
+        $points = range(1, 9);
+        $this->assertSame(
+            ['F', 'M', 'M', 'F', 'F', 'M', 'M', 'F', 'F'],
+            array_map(static fn(int $point) => GameMixedRatioMajority('F', $point), $points),
+        );
+        $this->assertSame(
+            ['M', 'F', 'F', 'M', 'M', 'F', 'F', 'M', 'M'],
+            array_map(static fn(int $point) => GameMixedRatioMajority('M', $point), $points),
+        );
+        $this->assertNull(GameMixedRatioMajority('F', 0));
+        $this->assertNull(GameMixedRatioMajority(null, 1));
+    }
+
+    public function testMixedRatioGoalsRequiresASheetThatAccountsForTheResult(): void
+    {
+        $game = ['homescore' => '2', 'visitorscore' => '1'];
+        $ratio = ['players' => 7, 'pull' => false, 'opening' => 'F'];
+        $goals = [
+            ['num' => '1', 'ishomegoal' => '1', 'homescore' => '1', 'visitorscore' => '0'],
+            ['num' => '2', 'ishomegoal' => '0', 'homescore' => '1', 'visitorscore' => '1'],
+            ['num' => '3', 'ishomegoal' => '1', 'homescore' => '2', 'visitorscore' => '1'],
+        ];
+
+        $this->assertSame([1 => 'F', 2 => 'M', 3 => 'M'], GameMixedRatioGoals($game, $goals, $ratio));
+        $this->assertSame([], GameMixedRatioGoals($game, array_slice($goals, 0, 2), $ratio));
+        $goals[1]['visitorscore'] = '0';
+        $this->assertSame([1 => 'F'], GameMixedRatioGoals($game, $goals, $ratio));
+    }
+
     protected function setUp(): void
     {
         LegacyApp::resetRequestState();
