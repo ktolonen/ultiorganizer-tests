@@ -51,6 +51,16 @@ final class GameFunctionsLibTest extends TestCase
         }
     }
 
+    public function testMixedRatioTextFormatsBothMajoritiesAndRejectsInvalidInputs(): void
+    {
+        $this->assertSame('3 female-matching / 2 male-matching', GameMixedRatioText(5, 'F'));
+        $this->assertSame('2 female-matching / 3 male-matching', GameMixedRatioText(5, 'M'));
+        $this->assertSame('4F / 3M', GameMixedRatioText(7, 'F', true));
+        $this->assertSame('3F / 4M', GameMixedRatioText(7, 'M', true));
+        $this->assertSame('', GameMixedRatioText(6, 'F'));
+        $this->assertSame('', GameMixedRatioText(7, null));
+    }
+
     public function testMixedRatioMajorityUsesAbbaForEitherOpeningGroup(): void
     {
         $points = range(1, 9);

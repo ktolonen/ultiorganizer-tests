@@ -12,6 +12,13 @@ final class ExportSchedulePluginTest extends TestCase
 
     private const URL = '/index.php?view=plugins/export_schedule';
 
+    protected function setUp(): void
+    {
+        if (!is_file(LegacyApp::sutRoot() . '/plugins/export_schedule.php')) {
+            $this->markTestSkipped('The SUT does not include the schedule export plugin.');
+        }
+    }
+
     public function testScheduleUsesThePoolDurationUnlessTheGameOverridesIt(): void
     {
         LegacyApp::resetRequestState();

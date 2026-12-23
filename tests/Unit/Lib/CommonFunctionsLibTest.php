@@ -23,6 +23,32 @@ if (!function_exists('GetDefaultLocale')) {
 
 final class CommonFunctionsLibTest extends TestCase
 {
+    public function testSettingsRowsAssociateLabelsAndPreserveHtmlControls(): void
+    {
+        $this->assertSame(
+            "<div class='settings-row wide'><label class='settings-label' for='time&amp;cap'>Time <em>cap</em></label>"
+            . "<div class='settings-control'><input/><span class='settings-hint'>Minutes</span></div></div>\n",
+            SettingsRow('Time <em>cap</em>', '<input/>', 'Minutes', 'time&cap', 'wide'),
+        );
+        $this->assertSame(
+            "<div class='settings-row '><label class='settings-label'>Label</label><div class='settings-control'>Control</div></div>\n",
+            SettingsRow('Label', 'Control'),
+        );
+    }
+
+    public function testSettingsCheckboxRowsReflectCheckedState(): void
+    {
+        $checked = SettingsCheckRow('allow&draw', 'Draws', true, 'Allow ties');
+        $this->assertStringContainsString("for='allow&amp;draw'>Draws</label>", $checked);
+        $this->assertStringContainsString("class='settings-row settings-check'", $checked);
+        $this->assertStringContainsString("id='allow&amp;draw' name='allow&amp;draw' value='1' checked='checked'", $checked);
+        $this->assertStringContainsString("<span class='settings-hint'>Allow ties</span>", $checked);
+
+        $unchecked = SettingsCheckRow('allow&draw', 'Draws', false);
+        $this->assertStringContainsString("id='allow&amp;draw' name='allow&amp;draw' value='1'/>", $unchecked);
+        $this->assertStringNotContainsString("checked='checked'", $unchecked);
+    }
+
     protected function setUp(): void
     {
         LegacyApp::resetRequestState();

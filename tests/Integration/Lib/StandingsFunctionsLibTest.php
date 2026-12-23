@@ -443,14 +443,27 @@ final class StandingsFunctionsLibTest extends TestCase
         }
     }
 
-    public function testResolvePoolStandingsDispatchesForFixturePool(): void
+    public function testRecalculatePoolStandingsRequiresEditRightsAndRecomputesRanks(): void
     {
         $before = $this->seriesTeamIdSnapshot();
+        DBQuery("UPDATE uo_team_pool SET activerank=3-activerank WHERE pool=200 AND team IN (300,301)");
+        self::flushQueryCaches();
         try {
-            ResolvePoolStandings(200);
-            $this->assertTrue(true);
+            $_SESSION = [];
+            $this->assertFalse(RecalculatePoolStandings(200));
+            $this->assertSame('2', DBQueryToValueUncached("SELECT activerank FROM uo_team_pool WHERE pool=200 AND team=300"));
+            LegacyApp::loginAsAdmin();
+            $this->assertFalse(RecalculatePoolStandings(999999));
+            $this->assertTrue(RecalculatePoolStandings(200));
+            self::flushQueryCaches();
+            $this->assertEquals(1, TeamPoolStanding(300, 200));
+            $this->assertEquals(2, TeamPoolStanding(301, 200));
         } finally {
+            DBQuery("UPDATE uo_team_pool SET activerank=1 WHERE pool=200 AND team=300");
+            DBQuery("UPDATE uo_team_pool SET activerank=2 WHERE pool=200 AND team=301");
+            self::flushQueryCaches();
             $this->dropTeamsCreatedSince($before);
+            $_SESSION = [];
         }
     }
 

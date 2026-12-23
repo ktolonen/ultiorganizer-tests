@@ -172,6 +172,61 @@ final class TimekeeperFunctionsLibTest extends TestCase
         $this->assertSame(0, TimekeeperDefaultTemplateId());
     }
 
+    public function testCopyTimekeeperTemplatePreservesCapsAndSignalsWithoutSystemFlags(): void
+    {
+        $source = AddTimekeeperTemplate(
+            ['name' => 'Original', 'half_time_cap' => 45, 'time_cap' => 90],
+            [
+                ['action_key' => 'betweenpoints', 'signal_time' => 30, 'signal_text' => 'Ready'],
+                ['action_key' => 'timeout', 'signal_time' => 60, 'signal_text' => 'Stop'],
+            ],
+        );
+        $copy = null;
+        try {
+            DBQuery("UPDATE uo_timekeeper_template SET is_system=1, is_default=1 WHERE template_id=$source");
+            $copy = CopyTimekeeperTemplate($source);
+            $this->assertGreaterThan(0, $copy);
+            $this->assertNotSame($source, $copy);
+            self::flushQueryCaches();
+            $info = TimekeeperTemplateInfo($copy);
+            $this->assertSame('Original (copy)', $info['name']);
+            $this->assertSame([45, 90, 0, 0], array_map('intval', [
+                $info['half_time_cap'], $info['time_cap'], $info['is_system'], $info['is_default'],
+            ]));
+            $signals = TimekeeperTemplateSignalRows($copy);
+            $this->assertSame(['betweenpoints', 'timeout'], array_column($signals, 'action_key'));
+            $this->assertSame([30, 60], array_map('intval', array_column($signals, 'signal_time')));
+            $this->assertSame(['Ready', 'Stop'], array_column($signals, 'signal_text'));
+            $this->assertSame(0, CopyTimekeeperTemplate(999999));
+        } finally {
+            foreach (array_filter([$source, $copy]) as $id) {
+                DBQuery("DELETE FROM uo_timekeeper_template_signal WHERE template_id=$id");
+                DBQuery("DELETE FROM uo_timekeeper_template WHERE template_id=$id");
+            }
+            self::flushQueryCaches();
+        }
+    }
+
+    public function testTimekeeperTemplateTransactionRollsBackOnException(): void
+    {
+        $name = 'Harness transaction rollback';
+        $this->assertSame('0', DBQueryToValueUncached("SELECT COUNT(*) FROM uo_timekeeper_template WHERE name='$name'"));
+        try {
+            TimekeeperTemplateTransaction(static function () use ($name): void {
+                DBQuery("INSERT INTO uo_timekeeper_template (name) VALUES ('$name')");
+                self::assertSame('1', DBQueryToValueUncached("SELECT COUNT(*) FROM uo_timekeeper_template WHERE name='$name'"));
+                throw new RuntimeException('Injected failure');
+            });
+            $this->fail('The exception must propagate to the caller.');
+        } catch (RuntimeException $error) {
+            $this->assertSame('Injected failure', $error->getMessage());
+            $this->assertSame('0', DBQueryToValueUncached("SELECT COUNT(*) FROM uo_timekeeper_template WHERE name='$name'"));
+            $this->assertSame(0, DBTransactionDepth());
+        } finally {
+            DBQuery("DELETE FROM uo_timekeeper_template WHERE name='$name'");
+        }
+    }
+
     public function testAddTimekeeperTemplateInsertsRecordAndReturnsId(): void
     {
         $templateId = null;

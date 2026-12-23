@@ -119,7 +119,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "92.7% line suite-wide / 100% fn; 95% is not reachable in-process. ~26 lines are PHP 5 polyfills guarded by !function_exists (str_split, stripos, parse_ini_string, array_combine) that can never run on PHP 8; ~13 are the iconv fallbacks of convertToUtf8 (mb_convert_encoding always yields valid UTF-8); the rest is the ordinal() NumberFormatter branch (php-intl absent), the GetString body (filter_input returns null in the CLI), WeekdayString's default case (date('w') is always 0-6) and die() branches. GetURLBase's request-built fallback IS covered, by separate-process tests in ExtendedCommonFunctionsLibTest. Dropping the dead polyfills from the SUT would lift the file above 95%. SafeRedirectUrl, ValidStyleSheet, ValidCsvEncoding and ValidCsvSeparator are covered by value assertions.",
+      "triage_notes": "92.6% line suite-wide / 100% fn; 95% is not reachable in-process. ~26 lines are PHP 5 polyfills guarded by !function_exists (str_split, stripos, parse_ini_string, array_combine) that can never run on PHP 8; ~13 are the iconv fallbacks of convertToUtf8 (mb_convert_encoding always yields valid UTF-8); the rest is the ordinal() NumberFormatter branch (php-intl absent), the GetString body (filter_input returns null in the CLI), WeekdayString's default case (date('w') is always 0-6) and die() branches. GetURLBase's request-built fallback IS covered, by separate-process tests in ExtendedCommonFunctionsLibTest. Dropping the dead polyfills from the SUT would lift the file above 95%. SafeRedirectUrl, ValidStyleSheet, ValidCsvEncoding and ValidCsvSeparator are covered by value assertions. SettingsRow and SettingsCheckRow assert label association, controls, escaped attributes, hints and checkbox state.",
       "notes": "Stable utility-heavy target for the first pure-helper checkpoint.",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/common.functions.php",
       "line_target": 95
@@ -232,7 +232,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "Meets ≥80% line and 100% fn targets. Tests cover game scoring, state transitions, and result queries.",
+      "triage_notes": "96.7% line / 100% named functions suite-wide. Scoring, state transitions, and result queries are covered; mixed ratio labels assert both majority groups, both player counts, compact output and invalid inputs.",
       "notes": "",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/game.functions.php",
       "line_target": 95
@@ -393,7 +393,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "Meets ≥80% line and 100% fn targets. Tests cover pool creation, standings, and game scheduling queries.",
+      "triage_notes": "95.3% line / 100% named functions suite-wide. Template copy preserves rules and truncates UTF-8 names, both playing-format layouts render normalized options, playoff templates reject invalid structures and placeholder values, and display slots preserve BYE positions.",
       "notes": "",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/pool.functions.php",
       "line_target": 95
@@ -524,7 +524,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "Meets ≥80% line and 100% fn targets. Tests cover season points calculation helpers.",
+      "triage_notes": "94.8% line / 100% named functions suite-wide. Duplicate round numbers return false and preserve the original; other database errors are propagated. Remaining lines include terminating rights guards.",
       "notes": "",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/seasonpoints.functions.php"
     },
@@ -588,7 +588,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "80.2% achieved. Adds in-test playoff(type2)/swissdraw(type3)/crossmatch(type4) pools with two teams and a played+unplayed game (unplayed keeps gamesleft>0 so playoff/crossmatch resolvers skip TeamMove). Covers ResolvePlayoff/Swissdraw/CrossMatch + ResolvePoolStandings dispatch, winner/loser/tie branches. Remaining gap: TeamMove-driven continuation movement, odd-team BYE branch, FinalStandingsSeasonPointsOrder season-points path. Uses flushQueryCaches() after writes.",
+      "triage_notes": "93.7% line / 100% named functions suite-wide. RecalculatePoolStandings checks edit rights and restores correct ranks from stored match results; playoff, Swissdraw and crossmatch dispatch and ranking branches are covered.",
       "notes": "Prefer pure ranking helper coverage first; defer DB-driven standing resolution flows.",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/standings.functions.php"
     },
@@ -653,7 +653,7 @@
       "test_path_exists": true,
       "status": "covered",
       "triage_status": "triaged",
-      "triage_notes": "Meets ≥80% line and 100% fn targets. Tests cover timekeeper state transitions.",
+      "triage_notes": "96.9% line / 100% named functions suite-wide. Copy preserves caps and signals, clears default/system flags, and returns zero for a missing source. Template transactions roll back writes and propagate exceptions. Remaining gaps include terminating rights and default-template guards.",
       "notes": "",
       "sut_path": "/home/kari/dev/ultiorganizer/lib/timekeeper.functions.php"
     },

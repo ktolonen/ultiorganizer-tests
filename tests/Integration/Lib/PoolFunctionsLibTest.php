@@ -818,6 +818,54 @@ final class PoolFunctionsLibTest extends TestCase
 
     // --- PoolFromPoolTemplate ---
 
+    public function testPoolPlayingFormatFieldsRenderBothLayoutsAndNormalizeInvalidOptions(): void
+    {
+        foreach ([false, true] as $settingsLayout) {
+            $html = PoolPlayingFormatFields([
+                'players_per_side' => 7, 'mixed_ratio_rule' => 1, 'majority_pull' => 1,
+            ], $settingsLayout);
+            $this->assertStringContainsString("for='players_per_side'", $html);
+            $this->assertStringContainsString("<option value='7' selected='selected'>7</option>", $html);
+            $this->assertStringContainsString("<option value='1' selected='selected'>Rule A (ABBA)</option>", $html);
+            $this->assertStringContainsString("name='majority_pull' value='1' checked='checked'", $html);
+            $this->assertStringContainsString($settingsLayout ? "class='settings-row " : '<tr>', $html);
+
+            $invalid = PoolPlayingFormatFields([
+                'players_per_side' => 6, 'mixed_ratio_rule' => 1, 'majority_pull' => 1,
+            ], $settingsLayout);
+            $this->assertSame(2, substr_count($invalid, "<option value='0' selected='selected'>"));
+            $this->assertStringContainsString("name='majority_pull' value='1'", $invalid);
+            $this->assertStringNotContainsString("checked='checked'", $invalid);
+        }
+    }
+
+    public function testCopyPoolTemplatePreservesRulesAndTruncatesLongName(): void
+    {
+        $name = str_repeat('Ä', 49);
+        $id = (int) DBQueryInsert("INSERT INTO uo_pooltemplate (name, winningscore, timeoutlen, continuingpool,
+            drawsallowed, players_per_side, mixed_ratio_rule, majority_pull)
+            VALUES ('" . DBEscapeString($name) . "', 17, 75, 0, 1, 7, 1, 1)");
+        $this->createdTemplateIds[] = $id;
+        $copy = CopyPoolTemplate($id);
+        $this->assertGreaterThan(0, $copy);
+        $this->createdTemplateIds[] = $copy;
+        $this->assertNotSame($id, $copy);
+
+        $original = DBQueryToRowUncached("SELECT * FROM uo_pooltemplate WHERE template_id=$id");
+        $cloned = DBQueryToRowUncached("SELECT * FROM uo_pooltemplate WHERE template_id=$copy");
+        $this->assertSame(str_repeat('Ä', 43) . ' (copy)', $cloned['name']);
+        $this->assertSame($name, $original['name']);
+        $this->assertSame(
+            array_intersect_key($original, array_flip(POOL_TEMPLATE_RULE_FIELDS)),
+            array_intersect_key($cloned, array_flip(POOL_TEMPLATE_RULE_FIELDS)),
+        );
+        $this->assertSame(['17', '75', '1', '7', '1', '1'], [
+            $cloned['winningscore'], $cloned['timeoutlen'], $cloned['drawsallowed'],
+            $cloned['players_per_side'], $cloned['mixed_ratio_rule'], $cloned['majority_pull'],
+        ]);
+        $this->assertSame(0, CopyPoolTemplate(999999));
+    }
+
     public function testPoolPlayingFormatRequiresFiveOrSevenPlayersForRuleA(): void
     {
         $format = ['players_per_side' => '7', 'mixed_ratio_rule' => '1', 'majority_pull' => '1'];
@@ -2098,6 +2146,54 @@ final class PoolFunctionsLibTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Each movement must contain every team position exactly once.');
         RenderPlayoffTemplate($layout);
+    }
+
+    public function testPlayoffTemplateRejectsMalformedStructureAndPlaceholders(): void
+    {
+        $layout = json_decode(
+            file_get_contents(LegacyApp::sutRoot() . '/cust/default/layouts/2_teams_1_rounds.json'),
+            true,
+            32,
+            JSON_THROW_ON_ERROR,
+        );
+        $this->assertStringContainsString('>[team 2]</td>', RenderPlayoffTemplate($layout));
+
+        $invalid = [
+            'Invalid bracket structure.' => static function (array &$l): void { $l['version'] = 2; },
+            'Expected one movement permutation per round.' => static function (array &$l): void { $l['moves'] = [[1, 2], [2, 1]]; },
+            'Invalid movement permutation.' => static function (array &$l): void { $l['moves'] = ['1 2']; },
+            'Invalid bracket column count.' => static function (array &$l): void { array_pop($l['rows'][0]); },
+            'Invalid bracket cell.' => static function (array &$l): void { $l['rows'][0][0]['bold'] = 'true'; },
+            'Invalid bracket placeholder.' => static function (array &$l): void { $l['rows'][1][0]['text'] = '<script>alert(1)</script>'; },
+            'Invalid bracket border.' => static function (array &$l): void { $l['rows'][0][0]['borders'] = ['diagonal']; },
+            'Bracket placeholder is out of range.' => static function (array &$l): void { $l['rows'][2][0]['text'] = '[team 3]'; },
+            'Missing team or duplicate or missing placement.' => static function (array &$l): void { $l['rows'][2][0]['text'] = ''; },
+            'Expected one placement header.' => static function (array &$l): void { $l['rows'][0][1]['text'] = ''; },
+            'Missing round header or game.' => static function (array &$l): void { $l['rows'][0][0]['text'] = ''; },
+            'Duplicate game placeholder.' => static function (array &$l): void { $l['rows'][1][0]['text'] = '[game 1/1]'; },
+        ];
+        foreach ($invalid as $message => $mutate) {
+            $candidate = $layout;
+            $mutate($candidate);
+            try {
+                RenderPlayoffTemplate($candidate);
+                $this->fail("Expected validation error: $message");
+            } catch (InvalidArgumentException $error) {
+                $this->assertSame($message, $error->getMessage());
+            }
+        }
+    }
+
+    public function testPlayoffDisplaySlotsFillMissingPositionsAndPreserveByeSlots(): void
+    {
+        $teams = [['Rank' => '1'], ['Rank' => '3'], ['Rank' => '9']];
+        $moves = [['torank' => '3'], ['torank' => '4']];
+        $this->assertSame([1, 2, 3, 4, 9], PlayoffSlotsForDisplay($teams, $moves, 5));
+        $this->assertSame([], PlayoffSlotsForDisplay($teams, $moves, 0));
+        $this->assertSame([2, 4], PlayoffPlacementRanksForDisplay([
+            ['activerank' => '4'], ['activerank' => '2'],
+        ], 2));
+        $this->assertSame([], PlayoffPlacementRanksForDisplay([['activerank' => '4']], 0));
     }
 
     public function testGeneratePlayoffPoolsFollowsTheLayoutMovesAndAddsSpecialRankingForFourTeams(): void

@@ -145,6 +145,30 @@ final class SeasonpointsFunctionsLibTest extends TestCase
         }
     }
 
+    public function testAddSeasonPointsRoundRejectsDuplicateNumberWithoutReplacingOriginal(): void
+    {
+        $roundId = $this->addRound('HRN2026', 100, 19, 'Original round');
+        $this->assertFalse(AddSeasonPointsRound('HRN2026', 100, 19, 'Duplicate round'));
+        $rows = DBQueryToArrayUncached("SELECT round_id, name FROM uo_season_round
+            WHERE season='HRN2026' AND series=100 AND round_no=19");
+        $this->assertSame([['round_id' => (string) $roundId, 'name' => 'Original round']], $rows);
+        $this->assertTrue(AddSeasonPointsRound('HRN2026', 100, 20, 'Next round'));
+        $this->createdRoundIds[] = (int) DBQueryToValueUncached("SELECT round_id FROM uo_season_round
+            WHERE season='HRN2026' AND series=100 AND round_no=20");
+    }
+
+    public function testAddSeasonPointsRoundPropagatesNonDuplicateDatabaseError(): void
+    {
+        $this->assertNull(DBQueryToValueUncached("SELECT series_id FROM uo_series WHERE series_id=999999"));
+        try {
+            AddSeasonPointsRound('HRN2026', 999999, 19, 'Missing division');
+            $this->fail('A foreign-key violation must propagate to the caller.');
+        } catch (mysqli_sql_exception $error) {
+            $this->assertSame(1452, $error->getCode());
+        }
+        $this->assertSame('0', DBQueryToValueUncached("SELECT COUNT(*) FROM uo_season_round WHERE series=999999"));
+    }
+
     public function testDeleteSeasonPointsRoundReturnsTrueAndRoundIsGone(): void
     {
         $roundId = $this->addRound('HRN2026', 100, 4, 'Test Round Delete');
