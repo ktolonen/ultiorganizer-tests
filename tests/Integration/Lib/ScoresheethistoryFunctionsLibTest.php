@@ -2880,6 +2880,24 @@ final class ScoresheethistoryFunctionsLibTest extends TestCase
         $this->assertSame('Original comment', CommentRaw(COMMENT_TYPE_GAME, 700));
     }
 
+    public function testRestoringAnExplicitlyEmptyRatioClearsTheFrozenRuleAndOpening(): void
+    {
+        $snapshot = ScoresheetHistorySnapshotIfNeeded(701, true);
+        $fields = ScoresheetHistoryEntry($snapshot)['snapshot']['game'];
+        $this->assertArrayHasKey('mixed_ratio', $fields);
+        $this->assertNull($fields['mixed_ratio']);
+
+        $query = "SELECT mixed_ratio_players, mixed_ratio_pull, mixed_ratio_opening FROM uo_game WHERE game_id=701";
+        try {
+            DBQuery("UPDATE uo_game SET mixed_ratio_players=7, mixed_ratio_pull=1, mixed_ratio_opening='F' WHERE game_id=701");
+            $this->assertSame(['7', '1', 'F'], array_values(DBQueryToRowUncached($query)));
+            $this->assertTrue(ScoresheetHistoryRestore($snapshot)['restored']);
+            $this->assertSame([null, '0', null], array_values(DBQueryToRowUncached($query)));
+        } finally {
+            DBQuery("UPDATE uo_game SET mixed_ratio_players=NULL, mixed_ratio_pull=0, mixed_ratio_opening=NULL WHERE game_id=701");
+        }
+    }
+
     public function testRestorePutsBackACommentOfLiteralZeroInsteadOfDeletingIt(): void
     {
         // empty("0") is true in PHP -- restoring via that check instead of

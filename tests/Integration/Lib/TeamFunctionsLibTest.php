@@ -1619,6 +1619,21 @@ final class TeamFunctionsLibTest extends TestCase
         ];
     }
 
+    public function testTeamMoveAppliesTheDestinationPlacementBeforeOtherSlotsFill(): void
+    {
+        $this->moveFixture(0, 3);
+        $pool = self::MV_TO;
+        try {
+            DBQuery("INSERT INTO uo_specialranking (frompool, fromplacing, torank) VALUES ($pool, 3, 1)");
+            TeamMove(self::MV_TEAM, self::MV_FROM, false);
+            $row = DBQueryToRowUncached("SELECT rank, activerank FROM uo_team_pool WHERE pool=$pool AND team=" . self::MV_TEAM);
+            $this->assertSame(['rank' => '3', 'activerank' => '1'], $row);
+        } finally {
+            DBQuery("DELETE FROM uo_specialranking WHERE frompool=$pool");
+            $this->moveCleanup();
+        }
+    }
+
     public function testTeamMoveInThePlayoffTreeOnlyFollowsTheFollowerPool(): void
     {
         $this->moveFixture(0);

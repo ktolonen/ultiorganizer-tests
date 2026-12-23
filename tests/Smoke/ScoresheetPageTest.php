@@ -220,6 +220,28 @@ final class ScoresheetPageTest extends TestCase
     /** The mismatch warning ends in a link to the result page; that link is not in the page's navigation. */
     private const MISMATCH_WARNING = "/class='warning'>[^<]*<a href='\\?view=user\\/addresult&amp;game=701'>/";
 
+    public function testOpeningRatioRejectsAnEditBasedOnAnOlderOpening(): void
+    {
+        DBQuery("UPDATE uo_game SET hasstarted=1, homescore=1, visitorscore=0, mixed_ratio_players=7, mixed_ratio_pull=1 WHERE game_id=701");
+        self::flushQueryCaches();
+        $fields = ['shown_mixed_ratio' => '', 'shown_mixed_players' => '7', 'mixed_ratio_opening' => 'F'];
+        $body = self::post($fields + self::oneHomePoint());
+        $this->assertStringContainsString("name='shown_mixed_ratio' value='F'", $body);
+        $this->assertStringContainsString("<option value='F' selected='selected'>", $body);
+
+        $body = self::post(['mixed_ratio_opening' => 'M'] + $fields + self::oneHomePoint());
+        $this->assertStringContainsString("<option value='F' selected='selected'>", $body);
+        $this->assertSame('F', DBQueryToValueUncached("SELECT mixed_ratio_opening FROM uo_game WHERE game_id=701"));
+    }
+
+    public function testMobileAssistFieldAcceptsSingleXAndRedisplaysCallahan(): void
+    {
+        $body = self::post(['pass0' => 'x'] + self::oneHomePoint());
+        $this->assertStringContainsString("inputmode='text' pattern='[0-9xX]*' id='pass0'", $body);
+        $this->assertMatchesRegularExpression("/id='pass0'[^>]*value='XX'/", $body);
+        $this->assertSame('1', DBQueryToValueUncached("SELECT iscallahan FROM uo_goal WHERE game=701 AND num=1"));
+    }
+
     public function testSheetTypedInForAnUnstartedGameSetsTheFinalResult(): void
     {
         $body = self::post(self::oneHomePoint());
@@ -354,7 +376,7 @@ final class ScoresheetPageTest extends TestCase
         DBQuery(sprintf("DELETE FROM uo_comment WHERE type=%d AND id='%d'", COMMENT_TYPE_GAME, $game));
         DBQuery("DELETE FROM uo_scoresheet_history WHERE game=$game");
         DBQuery("UPDATE uo_game SET homescore=NULL, visitorscore=NULL, isongoing=0, hasstarted=0,
-            halftime=35, official=NULL WHERE game_id=$game");
+            halftime=35, official=NULL, mixed_ratio_players=NULL, mixed_ratio_pull=0, mixed_ratio_opening=NULL WHERE game_id=$game");
         self::flushQueryCaches();
     }
 

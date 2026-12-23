@@ -131,6 +131,19 @@ fakeNow = 320000;
 clock.init({ elapsed: 65, ongoing: false, paused: true, pausedSuffix: " (Paused)" });
 check("render pads mm:ss and appends the paused suffix", el("gametime").textContent, "01:05 (Paused)");
 
+/* --- Halftime uses the game clock, including after a suspended tick ------ */
+
+clock.init({ elapsed: 601, ongoing: true, halftimeEnd: 670 });
+check("halftime counts down from the scheduled end", el("halftime-countdown").textContent, "01:09");
+fakeNow += 11000;
+clock.render();
+check("halftime catches up after a missed tick", el("halftime-countdown").textContent, "00:58");
+fakeNow += 60000;
+clock.render();
+check("halftime stops at zero", el("halftime-countdown").textContent, "00:00");
+clock.init({ elapsed: 600, ongoing: true });
+check("confirmed restart clears the countdown target", el("halftime-countdown").textContent, "00:00");
+
 /* --- serverSampleClientMs(): anchor selection / rejection rules ------------ */
 
 // Valid anchor: credits the elapsed transfer/parse time immediately, instead

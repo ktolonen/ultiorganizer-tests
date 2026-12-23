@@ -27,9 +27,11 @@ final class GameFunctionsLibTest extends TestCase
         DBQuery("UPDATE uo_game SET hasstarted=1, isongoing=1, mixed_ratio_players=7, mixed_ratio_pull=1 WHERE game_id=$gameId");
         self::flushQueryCaches();
         try {
+            $token = ScoresheetHistoryToken($gameId);
             $this->assertTrue(GameSetMixedRatioOpening($gameId, 'F', null, 7));
             self::flushQueryCaches();
 
+            $this->assertGreaterThan($token, ScoresheetHistoryToken($gameId));
             $this->assertFalse(GameSetMixedRatioOpening($gameId, 'M', null, 7));
             $this->assertFalse(GameSetMixedRatioOpening($gameId, 'M', 'F', 5));
             $snapshot = ScoresheetHistoryBuildSnapshot($gameId);
@@ -2556,6 +2558,29 @@ final class GameFunctionsLibTest extends TestCase
         $this->assertStringEndsWith('Heat-Tempest', $set);
         $this->assertStringEndsWith('Winner A-Winner B', $open);
         $this->assertNotSame($set, $open);
+    }
+
+    public function testHalftimeFollowsOnlyTheLatestGoalUntilRestart(): void
+    {
+        $game = ['homescore' => '4', 'visitorscore' => '5', 'halftime' => null];
+        $goal = $game + ['num' => '9', 'time' => '610', 'timestamp' => '2026-06-01 10:10:10', 'ishomegoal' => '0'];
+        $pool = ['halftime' => 5, 'halftimescore' => 8];
+        $identity = ['num' => 9, 'time' => 610, 'timestamp' => $goal['timestamp']];
+        $pending = ['goal' => $identity, 'manual' => false, 'end' => null];
+        $cap = ['time' => 610, 'info' => '5'];
+
+        $automatic = ['goal' => $identity, 'manual' => false, 'end' => 910];
+        $this->assertSame($automatic, GameHalftimeState($game, $goal, ['halftimescore' => 5] + $pool, null));
+        $this->assertSame($pending, GameHalftimeState($game, $goal, $pool, ['time' => 611] + $cap));
+        $this->assertSame($automatic, GameHalftimeState($game, $goal, $pool, $cap));
+        $this->assertSame($pending, GameHalftimeState($game, ['ishomegoal' => '1'] + $goal, $pool, $cap));
+        $this->assertSame(['goal' => $identity, 'manual' => true, 'end' => 910], GameHalftimeState($game, $goal, $pool, null, $identity));
+        $this->assertSame($pending, GameHalftimeState($game, $goal, $pool, null, ['timestamp' => null] + $identity));
+
+        $this->assertNull(GameHalftimeState(['halftime' => 925] + $game, $goal, $pool, $cap));
+        $this->assertNull(GameHalftimeState(['homescore' => 5] + $game, $goal, $pool, $cap));
+        $this->assertNull(GameHalftimeState($game, ['time' => null] + $goal, $pool, $cap));
+        $this->assertNull(GameHalftimeState($game, $goal, ['halftime' => 0] + $pool, $cap));
     }
 
     public function testHalftimeSecondsIsNullUnlessPositive(): void

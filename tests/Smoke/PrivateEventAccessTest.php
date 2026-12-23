@@ -152,7 +152,29 @@ final class PrivateEventAccessTest extends TestCase
         $this->assertStringNotContainsString(self::PLAYER_NAME, $body);
     }
 
-    public function testAllTimeScoreboardLeavesOutPrivateEventStatistics(): void
+    public function testRosterTotalsIncludeOnlyVisibleEventsForTheSameProfile(): void
+    {
+        $this->seedPrivatePlayerStats();
+        $profile = self::PROFILE;
+        try {
+            DBQuery("UPDATE uo_player SET profile_id=$profile WHERE player_id=800");
+            DBQuery("INSERT INTO uo_player_stats (player_id, profile_id, team, season, series, games, goals, passes, callahans, wins)
+                     VALUES (800, $profile, 300, 'HRN2026', 100, 4, 3, 6, 1, 3)");
+            foreach ([0 => '1|4|6|3|9|1.50|0.75|2.25|1|3|75.0%', 1 => '2|9|16|43|59|1.78|4.78|6.56|1|3|33.3%'] as $public => $expected) {
+                DBQuery(sprintf("UPDATE uo_season SET public_event=%d WHERE season_id='%s'", $public, self::SEASON));
+                [$status, $body] = self::get('/index.php?view=playerlist&team=300');
+                $this->assertSame(200, $status);
+                $cells = "<td class='center'>" . str_replace('|', "</td><td class='center'>", $expected) . "</td>";
+                $this->assertStringContainsString("player=800'>Ari Ace</a></td>" . $cells, $body);
+                $this->assertStringContainsString('<tfoot><tr><td></td>' . $cells, $body);
+            }
+        } finally {
+            DBQuery("DELETE FROM uo_player_stats WHERE player_id=800 AND profile_id=$profile");
+            DBQuery("UPDATE uo_player SET profile_id=NULL WHERE player_id=800");
+        }
+    }
+
+    private function seedPrivatePlayerStats(): void
     {
         DBQuery(sprintf(
             "INSERT INTO uo_player_profile (profile_id, firstname, lastname) VALUES (%d, 'Very', '%s')",
@@ -169,7 +191,11 @@ final class PrivateEventAccessTest extends TestCase
             self::SEASON,
             self::SERIES,
         ));
+    }
 
+    public function testAllTimeScoreboardLeavesOutPrivateEventStatistics(): void
+    {
+        $this->seedPrivatePlayerStats();
         // Contrast: once the event is public, the same row is listed.
         DBQuery(sprintf("UPDATE uo_season SET public_event=1 WHERE season_id='%s'", self::SEASON));
         [$status, $body] = self::get('/index.php?view=statistics&list=playerscoresall');

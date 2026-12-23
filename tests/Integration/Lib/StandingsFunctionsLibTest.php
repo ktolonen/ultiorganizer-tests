@@ -1294,7 +1294,18 @@ final class StandingsFunctionsLibTest extends TestCase
             self::flushQueryCaches();
             $rank = DBQueryToValue("SELECT activerank FROM uo_team_pool WHERE pool=$poolId AND team=$t3");
             $this->assertSame('3', $rank);
+
+            DBQuery("INSERT INTO uo_specialranking (frompool, fromplacing, torank)
+                     VALUES ($poolId, 1, 2), ($poolId, 2, 3), ($poolId, 3, 1)");
+            self::flushQueryCaches();
+            for ($pass = 1; $pass <= 2; $pass++) {
+                CheckSpecialRanking($poolId);
+                $rows = DBQueryToArrayUncached("SELECT activerank FROM uo_team_pool WHERE pool=$poolId ORDER BY rank");
+                $this->assertSame(['2', '3', '1'], array_column($rows, 'activerank'), "bye placement on pass $pass");
+                self::flushQueryCaches();
+            }
         } finally {
+            DBQuery("DELETE FROM uo_specialranking WHERE frompool=$poolId");
             DBQuery("DELETE FROM uo_game_pool WHERE pool=$poolId");
             DBQuery("DELETE FROM uo_game WHERE game_id IN ($g1, $g2)");
             DBQuery("DELETE FROM uo_team_pool WHERE pool=$poolId");

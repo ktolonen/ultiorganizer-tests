@@ -6,12 +6,12 @@
 ./test:js [SUT_PATH]
 ```
 
-The SUT path comes from `$SUT_PATH`, then the first argument, then `../ultiorganizer`. Because these tests are not part of `./test:matrix`, CI runs them as a separate step.
+The SUT path comes from `$SUT_PATH`, then the first argument, then `../ultiorganizer`. The matrix runs `timekeeper-engine.test.js` in the container. Run `./test:js` for the full set.
 
 ## Current Tests
 
 - `timekeeper-engine.test.js` (`script/timekeeper.js`): the signal model (the highest-time signal is the red "play"), action-specific behavior, and WFDF A5.5.2 before-pull timeout anchoring, measured from the start of the point.
-- `scorekeeper-clock.test.js` (`script/scorekeeper.js`): the `Date.now()`-delta clock (a suspended screen cannot drift), the `roundedTime()` rounding and carry rule, every `serverSampleClientMs()` anchor-acceptance branch, and the double-submit guard.
+- `scorekeeper-clock.test.js` (`script/scorekeeper.js`): the `Date.now()`-delta clock (a suspended screen cannot drift), the halftime countdown across missed ticks and restart, the `roundedTime()` rounding and carry rule, every `serverSampleClientMs()` anchor-acceptance branch, and the double-submit guard.
 - `movetimes.test.js` (`script/movetimes.js`): packing of the transfer-time matrix into the single `#movetimes` field on submit, integer parsing of cells, and dropping the unpacked input names.
 
 ## Adding A Test

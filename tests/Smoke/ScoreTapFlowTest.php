@@ -81,6 +81,37 @@ final class ScoreTapFlowTest extends TestCase
         }
     }
 
+    public function testManualHalftimeOnlyPersistsTheConfirmedRestart(): void
+    {
+        DBQuery("INSERT INTO uo_goal (game, num, assist, scorer, time, homescore, visitorscore, ishomegoal, iscallahan)
+                 VALUES (701, 1, 802, 803, 120, 1, 0, 1, 0)");
+        DBQuery("UPDATE uo_game SET homescore=1, visitorscore=0, isongoing=1, hasstarted=1,
+                 timer_start=UNIX_TIMESTAMP()-150, halftime=NULL WHERE game_id=701");
+        self::flushQueryCaches();
+
+        $url = '/scorekeeper/index.php?view=addhalftime&game=701';
+        $sheet = '/scorekeeper/index.php?view=addscoresheet&game=701';
+        $query = "SELECT halftime FROM uo_game WHERE game_id=701";
+        $start = ['starthalftime' => '1', 'goalnum' => '1', 'goaltime' => '120'];
+        [$status, $body] = $this->post($url, ['goaltime' => '119'] + $start);
+        $this->assertStringContainsString(' 200 ', $status);
+        $this->assertStringContainsString("name='goaltime' value='120'", $body);
+
+        [$status] = $this->post($url, $start);
+        $this->assertStringContainsString(' 302 ', $status);
+        [, $body] = $this->get($sheet);
+        $this->assertStringContainsString("id='halftime-countdown'", $body);
+        $this->assertStringContainsString('"halftimeEnd":2220', $body);
+        $this->assertNull(DBQueryToValueUncached($query));
+
+        [$status] = $this->post($url, ['save' => '1', 'timemm' => '36', 'timess' => '15']);
+        $this->assertStringContainsString(' 302 ', $status);
+        $this->assertSame('2175', DBQueryToValueUncached($query));
+        [, $body] = $this->get($sheet);
+        $this->assertStringContainsString('"halftimeEnd":null', $body);
+        $this->assertStringNotContainsString("id='halftime-countdown'", $body);
+    }
+
     // --- score taps ---
 
     public function testTapsSaveAtOnceAndRedirectBackToTheResultPage(): void
@@ -446,7 +477,7 @@ final class ScoreTapFlowTest extends TestCase
         DBQuery(sprintf("DELETE FROM uo_goal WHERE game=%d", self::GAME));
         DBQuery(sprintf("DELETE FROM uo_event_log WHERE category='game' AND id1=%d", self::GAME));
         DBQuery(sprintf(
-            "UPDATE uo_game SET homescore=NULL, visitorscore=NULL, isongoing=0, hasstarted=0, time='2026-06-01 14:00:00',
+            "UPDATE uo_game SET homescore=NULL, visitorscore=NULL, isongoing=0, hasstarted=0, halftime=35, time='2026-06-01 14:00:00',
                 timer_start=NULL, timer_pause_start=NULL, timer_paused_duration=0 WHERE game_id=%d",
             self::GAME,
         ));

@@ -27,6 +27,7 @@ final class PoolFunctionsLibTest extends TestCase
             'season.functions.php',
             'team.functions.php',
             'standings.functions.php',
+            'game.functions.php',
             'swissdraw.functions.php',
             'pool.functions.php',
             'configuration.functions.php',
@@ -2126,6 +2127,71 @@ final class PoolFunctionsLibTest extends TestCase
         }
     }
 
+    public function testPlayedFinalsOverrideProvisionalSlotsOnlyInAnArchivedDraw(): void
+    {
+        $poolId = $this->playoffPoolWithTeams(5);
+        $games = [];
+        try {
+            GeneratePlayoffPools($poolId, true);
+            $final = $this->followerChain($poolId)[0];
+            DBQuery("UPDATE uo_pool SET placementpool=0 WHERE pool_id=$final");
+            DBQuery("INSERT INTO uo_team_pool (team, pool, rank, activerank)
+                     SELECT team, $final, rank, rank FROM uo_team_pool WHERE pool=$poolId");
+            $slots = array_column(DBQueryToArrayUncached("SELECT team, rank FROM uo_team_pool WHERE pool=$final"), 'team', 'rank');
+            // Both first-listed entrants play as visitors. The fifth seed wins the final.
+            foreach ([[5, 1, 15, 8], [3, 2, 11, 15]] as [$home, $away, $h, $v]) {
+                $id = DBQueryInsert("INSERT INTO uo_game (hometeam, visitorteam, homescore, visitorscore, valid, hasstarted, isongoing)
+                                     VALUES ($slots[$home], $slots[$away], $h, $v, 1, 1, 0)");
+                $games[] = $id;
+                DBQuery("INSERT INTO uo_game_pool (game, pool, timetable) VALUES ($id, $final, 1)");
+            }
+            $this->flushPoolCaches();
+            $root = PoolInfo($poolId);
+            $this->assertSame([1, 2, 3, 4, 5], PlayoffBracket($root)['placements']);
+
+            DBQuery("UPDATE uo_pool SET played=1 WHERE pool_id=$final");
+            $this->flushPoolCaches();
+            $bracket = PlayoffBracket($root);
+            $this->assertSame([1, 5, 2, 3, 4], $bracket['rounds'][1]['slots']);
+            $this->assertSame([5, 1, 2, 3, 4], $bracket['placements']);
+            $html = EmbeddedPlayoffTree($root, false);
+            $this->assertStringContainsString('&nbsp;8-15', $html);
+            $this->assertStringContainsString('&nbsp;15-11', $html);
+            $this->assertDoesNotMatchRegularExpression('/\[(winner|loser|team|game|placement) /', $html);
+        } finally {
+            foreach ($games as $id) {
+                DBQuery("DELETE FROM uo_game_pool WHERE game=$id");
+                DBQuery("DELETE FROM uo_game WHERE game_id=$id");
+            }
+            $this->dropPlayoffTree($poolId, $this->followerChain($poolId));
+        }
+    }
+
+    public function testArchivedFinalsRequireDecisiveFixturesAndProvisionalRanks(): void
+    {
+        $moves = [[1, 5, 3, 2, 4], [1, 2, 3, 4, 5]];
+        $sources = [1 => 1, 3 => 2, 2 => 3, 4 => 4, 5 => 6];
+        $teams = [];
+        foreach ($sources as $slot) {
+            $teams[$slot] = ['team_id' => 300 + $slot, 'activerank' => $slot, 'Rank' => $slot];
+        }
+        $this->assertSame([1, 2, 3, 4, 6], PlayoffSlotsForDisplay($teams, [], 5));
+        $this->assertSame([1, 2, 3, 4, 6], PlayoffPlacementRanksForDisplay($teams, 5));
+        $final = ['hometeam' => 301, 'visitorteam' => 306, 'homescore' => 9, 'visitorscore' => 15];
+        $bronze = ['hometeam' => 303, 'visitorteam' => 302, 'homescore' => 10, 'visitorscore' => 15];
+        $this->assertSame([
+            'slots' => [1, 6, 2, 3, 4],
+            'placements' => [6, 1, 2, 3, 4],
+        ], PlayoffFinalsFromFixtures($moves, $sources, $teams, [$bronze, $final]));
+
+        foreach ([['forfeit' => 1], ['homescore' => 15], ['homescore' => null], ['visitorteam' => 304]] as $change) {
+            $this->assertNull(PlayoffFinalsFromFixtures($moves, $sources, $teams, [$change + $final, $bronze]));
+        }
+        $teams[6]['activerank'] = 1;
+        $this->assertSame([1, 2, 3, 4, 5], PlayoffPlacementRanksForDisplay($teams, 5));
+        $this->assertNull(PlayoffFinalsFromFixtures($moves, $sources, $teams, [$final, $bronze]));
+    }
+
     public function testGeneratePlayoffPoolsAddsTheExtraMoveForAnOddTeamCount(): void
     {
         $poolId = $this->playoffPoolWithTeams(5);
@@ -2140,6 +2206,21 @@ final class PoolFunctionsLibTest extends TestCase
                 $this->movesOf($poolId),
                 'the fifth team carries over to the next round',
             );
+
+            $this->flushPoolCaches();
+            $root = PoolInfo($poolId);
+            $bracket = PlayoffBracket($root);
+            $this->assertSame(PlayoffTemplate(5, 2), $bracket['template']);
+            $this->assertSame([1, 2, 3, 4, 5], $bracket['rounds'][1]['slots']);
+            $this->assertSame('[loser 1/1]', PlayoffEntrantToken(1, 3, 2));
+
+            // Archived top-seed bye draws used source order 1,5,3,2,4.
+            DBQuery("UPDATE uo_moveteams SET torank=torank+10 WHERE frompool=$poolId");
+            DBQuery("UPDATE uo_moveteams SET torank=FIELD(fromplacing,1,5,3,2,4) WHERE frompool=$poolId");
+            $this->flushPoolCaches();
+            $archived = PlayoffBracket($root);
+            $this->assertNotSame($bracket['template'], $archived['template']);
+            $this->assertSame(PlayoffTemplate(5, 2, '5_teams_2_rounds_top_seed_bye'), $archived['template']);
         } finally {
             $this->dropPlayoffTree($poolId, $chain ?: $this->followerChain($poolId));
         }
