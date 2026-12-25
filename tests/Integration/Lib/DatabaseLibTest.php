@@ -771,6 +771,10 @@ final class DatabaseLibTest extends TestCase
             $expected = [['assist' => '801', 'scorer' => '800', 'connections' => '1', 'last_game' => '700']];
             upgrade108();
             $this->assertSame($expected, DBQueryToArrayUncached($sql));
+
+            DBQuery("INSERT INTO uo_goal (game, num, assist, scorer, ishomegoal, iscallahan)
+                VALUES (700, 99, 801, 800, 1, 0)");
+            $this->assertSame('2', TeamScoringPairs(300)[0]['total']);
             upgrade108();
             $this->assertSame($expected, DBQueryToArrayUncached($sql));
             foreach ([800, 801] as $player) {
@@ -779,6 +783,7 @@ final class DatabaseLibTest extends TestCase
                 $this->assertEquals([801, 800, 1], [$rows[0]['assist'], $rows[0]['scorer'], $rows[0]['connections']]);
             }
         } finally {
+            DBQuery("DELETE FROM uo_goal WHERE game=700 AND num=99");
             DBQuery("DELETE FROM uo_player_stats WHERE player_id IN (800,801)");
             DBQuery("UPDATE uo_player SET profile_id=NULL WHERE player_id IN (800,801)");
             DBQuery("DELETE FROM uo_player_profile WHERE profile_id IN (910,911)");
