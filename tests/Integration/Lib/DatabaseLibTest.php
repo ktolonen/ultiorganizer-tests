@@ -756,6 +756,35 @@ final class DatabaseLibTest extends TestCase
         );
     }
 
+    public function testUpgrade108BackfillsOnlyArchivedScoringPairsOnce(): void
+    {
+        LegacyApp::requireTopLevelLib('privacy.functions.php');
+        try {
+            DBQuery("INSERT INTO uo_player_profile (profile_id, firstname, lastname)
+                VALUES (910, 'Ari', 'Ace'), (911, 'Bea', 'Blade')");
+            DBQuery("UPDATE uo_player SET profile_id=player_id+110 WHERE player_id IN (800,801)");
+            DBQuery("INSERT INTO uo_player_stats (player_id, profile_id, team, season, series, games)
+                VALUES (800, 910, 300, 'HRN2026', 100, 1), (801, 911, 300, 'HRN2026', 100, 1)");
+            $sql = "SELECT assist, scorer, connections, last_game FROM uo_scoring_pair_stats ORDER BY assist, scorer";
+            $this->assertSame([], DBQueryToArrayUncached($sql));
+            // Goal 3 is a Callahan. Neither visitor has archived statistics.
+            $expected = [['assist' => '801', 'scorer' => '800', 'connections' => '1', 'last_game' => '700']];
+            upgrade108();
+            $this->assertSame($expected, DBQueryToArrayUncached($sql));
+            upgrade108();
+            $this->assertSame($expected, DBQueryToArrayUncached($sql));
+            foreach ([800, 801] as $player) {
+                $rows = PrivacyCollectPlayerReportData($player)['scoring_pair_rows'];
+                $this->assertCount(1, $rows);
+                $this->assertEquals([801, 800, 1], [$rows[0]['assist'], $rows[0]['scorer'], $rows[0]['connections']]);
+            }
+        } finally {
+            DBQuery("DELETE FROM uo_player_stats WHERE player_id IN (800,801)");
+            DBQuery("UPDATE uo_player SET profile_id=NULL WHERE player_id IN (800,801)");
+            DBQuery("DELETE FROM uo_player_profile WHERE profile_id IN (910,911)");
+        }
+    }
+
     public function testCheckDBRunsNoUpgradeOnUpToDateSchema(): void
     {
         $versions = DBQueryToValueUncached("SELECT COUNT(*) FROM uo_database");
