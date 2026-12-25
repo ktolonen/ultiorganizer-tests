@@ -211,4 +211,23 @@ final class ScoringPairsIntegrationTest extends TestCase
         DBQuery('UPDATE uo_game SET isongoing=1 WHERE game_id=700');
         self::assertSame([], TeamScoringPairs(300));
     }
+
+    public function testClearedResultGoalsAreExcludedFromTeamAndArchivedPairs(): void
+    {
+        DBQuery("INSERT INTO uo_player_profile (profile_id, firstname, lastname)
+            VALUES (910, 'Ari', 'Ace'), (911, 'Bea', 'Blade')");
+        DBQuery("UPDATE uo_player SET profile_id=player_id+110 WHERE player_id IN (800,801)");
+        $this->calculateStats();
+        self::assertSame(1, (int) ScoringPairsAllTime(10)[0]['total']);
+        self::assertSame(1, (int) TeamScoringPairs(300)[0]['total']);
+
+        DBQuery("UPDATE uo_game SET hasstarted=0, isongoing=0 WHERE game_id=700");
+        self::assertSame([], TeamScoringPairs(300));
+        $this->calculateStats();
+        self::assertSame([], ScoringPairsAllTime(10));
+
+        DBQuery("UPDATE uo_game SET hasstarted=1 WHERE game_id=700");
+        $this->calculateStats();
+        self::assertSame(1, (int) ScoringPairsAllTime(10)[0]['total']);
+    }
 }
