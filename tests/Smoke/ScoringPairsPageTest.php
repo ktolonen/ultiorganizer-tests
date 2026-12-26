@@ -19,8 +19,11 @@ final class ScoringPairsPageTest extends TestCase
         $this->assertStringNotContainsString('view=playercard&amp;profile=800', $teamCard);
         $this->assertStringNotContainsString('view=playercard&amp;profile=801', $teamCard);
 
-        self::assertMatchesRegularExpression(
-            '/<tr><td>1\.<\/td><td>Bea Blade<\/td><td>Ari Ace<\/td><td class=.center.>1<\/td><td class=.center.>0<\/td><td class=.center.>1<\/td><\/tr>/s',
+        LegacyApp::loadLibFilesUsingProfile([], 'pool_stack');
+        $games = self::sharedGamesCell($teamCard);
+        self::assertStringContainsString(
+            "<tr><td>1.</td><td>Bea Blade</td><td>Ari Ace</td>$games"
+                . "<td class='center'>1</td><td class='center'>0</td><td class='center'>1</td></tr>",
             $teamCard,
         );
     }
@@ -44,11 +47,19 @@ final class ScoringPairsPageTest extends TestCase
             $pairs = self::getPage($url . 'playerpairsall');
             self::assertStringContainsString('profile=911', $pairs);
             self::assertStringContainsString('profile=910', $pairs);
-            self::assertStringContainsString("Harness Invitational 2026 / Helsinki Heat</td><td class='center'>1</td><td class='center'>0</td><td class='center'>1</td>", $pairs);
+            $games = self::sharedGamesCell($pairs);
+            self::assertStringContainsString(
+                "Harness Invitational 2026 / Helsinki Heat</td>$games<td class='center'>1</td><td class='center'>0</td><td class='center'>1</td>",
+                $pairs,
+            );
             self::assertStringNotContainsString('profile=912', $pairs);
             $other = self::getPage('view=clubcard&club=911&list=playerpairsall');
             self::assertStringContainsString('profile=912', $other);
-            self::assertStringContainsString("Tampere Tempest</td><td class='center'>1</td><td class='center'>1</td><td class='center'>2</td>", $other);
+            $games = self::sharedGamesCell($other);
+            self::assertStringContainsString(
+                "Tampere Tempest</td>$games<td class='center'>1</td><td class='center'>1</td><td class='center'>2</td>",
+                $other,
+            );
             $leaders = self::getPage($url . 'playerscoresall');
             self::assertStringContainsString('profile=910', $leaders);
             self::assertStringNotContainsString('profile=912', $leaders);
@@ -68,6 +79,19 @@ final class ScoringPairsPageTest extends TestCase
             self::flushCaches();
             LegacyApp::closeDatabaseConnection();
         }
+    }
+
+    private static function sharedGamesCell(string $html): string
+    {
+        if (!function_exists('ScoringPairSharedGamesSql')) {
+            return '';
+        }
+
+        self::assertStringContainsString(
+            "<th class='center'>GP</th><th class='center'>A &#8594; B</th>",
+            self::pairTable($html),
+        );
+        return "<td class='center'>1</td>";
     }
 
     private static function pairTable(string $html): string
