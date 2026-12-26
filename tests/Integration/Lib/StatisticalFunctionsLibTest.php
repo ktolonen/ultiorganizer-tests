@@ -443,6 +443,55 @@ final class StatisticalFunctionsLibTest extends TestCase
         $this->assertSame([], ScoreboardAllTime(10, 'outdoor', 'women'));
     }
 
+    public function testMarathonRanksArchivedAppearancesAndKeepsFirstAndLatestTeams(): void
+    {
+        DBTransactionBegin();
+        try {
+            $this->seedPlayerStats();
+            $_SESSION = [];
+            DBQuery("INSERT INTO uo_season (season_id, name, starttime, endtime, iscurrent, enrollopen,
+                type, istournament, isinternational, isnationalteams, organizer, category, public_event, timezone)
+                VALUES ('MAR2025', 'Marathon Archive', '2025-01-02', '2025-01-03', 0, 0,
+                'indoor', 1, 0, 0, 'Harness', 'test', 1, 'Europe/Helsinki')");
+            DBQuery("INSERT INTO uo_series (series_id, name, ordering, season, valid, type, color)
+                VALUES (110, 'Mixed', 'A', 'MAR2025', 1, 'mixed', '336699')");
+            DBQuery("INSERT INTO uo_team (team_id, name, valid, series)
+                VALUES (310, 'Earlier Heat', 1, 110)");
+            DBQuery("INSERT INTO uo_player (player_id, firstname, lastname, team, num)
+                VALUES (810, 'Stat', 'Profile900', 310, 8)");
+            DBQuery("INSERT INTO uo_player_profile (profile_id, firstname, lastname)
+                VALUES (903, 'Stat', 'Profile903')");
+            DBQuery("INSERT INTO uo_player_stats (player_id, profile_id, team, season, series, games) VALUES
+                (810, 900, 310, 'MAR2025', 110, 4), (803, 903, 301, 'HRN2026', 100, 0)");
+
+            $overall = MarathonAllTime(10);
+            self::assertSame([900, 902, 901], self::profileOrder($overall));
+            self::assertSame(['6', '6', '4'], array_column($overall, 'gamestotal'));
+            self::assertSame([900], self::profileOrder(MarathonAllTime(1)));
+            self::assertSame('Stat Profile900', $overall[0]['player_name']);
+            self::assertSame(['Marathon Archive', 'Earlier Heat'], [$overall[0]['first_event'], $overall[0]['first_team']]);
+            self::assertSame(['Harness Invitational 2026', 'Helsinki Heat'], [$overall[0]['last_event'], $overall[0]['last_team']]);
+
+            $typed = MarathonAllTime(1, byType: true);
+            self::assertSame([900, 902], self::profileOrder($typed));
+            self::assertSame(['indoor', 'outdoor'], array_column($typed, 'season_type'));
+            self::assertSame(['mixed', 'open'], array_column($typed, 'series_type'));
+            self::assertSame(['4', '6'], array_column($typed, 'gamestotal'));
+            self::assertSame(['Marathon Archive', 'Earlier Heat'], [$typed[0]['last_event'], $typed[0]['last_team']]);
+
+            DBQuery("UPDATE uo_season SET public_event=0 WHERE season_id='MAR2025'");
+            DBQuery("UPDATE uo_player_stats SET games=1 WHERE player_id=803");
+            $public = MarathonAllTime(10);
+            self::assertSame([902, 901, 900, 903], self::profileOrder($public));
+            self::assertSame(['6', '4', '2', '1'], array_column($public, 'gamestotal'));
+            self::assertSame(['Harness Invitational 2026', 'Helsinki Heat'], [$public[2]['first_event'], $public[2]['first_team']]);
+            self::assertSame([902], self::profileOrder(MarathonAllTime(1, byType: true)));
+        } finally {
+            DBTransactionRollback();
+            self::flushQueryCaches();
+        }
+    }
+
     // --- SeasonSpiritTopTeamsBySeriesType ---
 
     public function testSeasonSpiritTopTeamsBySeriesTypeReturnsArray(): void

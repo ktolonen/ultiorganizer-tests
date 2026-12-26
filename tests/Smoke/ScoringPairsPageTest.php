@@ -28,7 +28,7 @@ final class ScoringPairsPageTest extends TestCase
         );
     }
 
-    public function testClubRankingsIncludeTheSelectedEventAndExcludeOtherClubs(): void
+    public function testArchivedRankingsPopulateClubAndStatisticsPages(): void
     {
         LegacyApp::resetRequestState();
         LegacyApp::loadLibFilesUsingProfile(['user.functions.php', 'game.functions.php'], 'pool_stack');
@@ -64,10 +64,37 @@ final class ScoringPairsPageTest extends TestCase
             self::assertStringContainsString('profile=910', $leaders);
             self::assertStringNotContainsString('profile=912', $leaders);
 
+            $statistics = self::getPage('view=statistics&list=playerpairsall');
+            preg_match_all("~<table class='statistics-table'.*?</table>~s", $statistics, $tables);
+            self::assertCount(2, $tables[0]); // Overall and the fixture's single event/division type.
+            foreach ($tables[0] as $table) {
+                self::assertStringContainsString("<th class='center'>GP</th><th class='center'>A &#8594; B</th>", $table);
+                self::assertStringContainsString(
+                    "Tampere Tempest</td><td class='center'>1</td><td class='center'>1</td>"
+                        . "<td class='center'>1</td><td class='center'>2</td></tr>",
+                    $table,
+                );
+            }
+
             DBQuery("UPDATE uo_season SET iscurrent=0 WHERE season_id='HRN2026'");
+            DBQuery("UPDATE uo_player_stats SET games=5 WHERE player_id=800");
             self::flushCaches();
             $history = self::getPage($url . 'playerpairsall');
             self::assertSame(self::pairTable($pairs), self::pairTable($history));
+
+            $marathon = self::getPage('view=statistics&list=marathon');
+            self::assertStringContainsString('view=statistics&amp;list=marathon', $marathon);
+            preg_match_all("~<table class='statistics-table'.*?</table>~s", $marathon, $tables);
+            self::assertCount(2, $tables[0]);
+            foreach ($tables[0] as $table) {
+                self::assertStringContainsString("<th class='center'>GP</th>", $table);
+                self::assertStringContainsString(
+                    "<tr><td>1.</td><td class='left'><a href='?view=playercard&amp;profile=910'>Ari Ace</a></td>"
+                        . "<td class='left'>Harness Invitational 2026 / Helsinki Heat</td>"
+                        . "<td class='left'>Harness Invitational 2026 / Helsinki Heat</td><td class='center'>5</td></tr>",
+                    $table,
+                );
+            }
         } finally {
             DBQuery("UPDATE uo_season SET iscurrent=1 WHERE season_id='HRN2026'");
             DBQuery("DELETE FROM uo_player_stats WHERE player_id BETWEEN 800 AND 803");

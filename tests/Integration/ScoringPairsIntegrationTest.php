@@ -73,6 +73,13 @@ final class ScoringPairsIntegrationTest extends TestCase
             . "<td><a href='?view=playercard&amp;profile=801'>&lt;Bea&gt;</a></td>", $html);
         self::assertStringContainsString("<td>2.</td><td><a href='?view=playercard&amp;profile=910'>A &amp; B</a></td>"
             . "<td>&lt;Bea&gt;</td><td class='center'>2</td><td class='center'>1</td><td class='center'>3</td>", $html);
+        self::assertStringNotContainsString("<th class='center'>GP</th>", $html);
+
+        $withGames = ScoringPairsTable([$pair + ['shared_games' => '0']]);
+        self::assertStringContainsString('Games played together', $withGames);
+        self::assertStringContainsString("<th class='center'>GP</th><th class='center'>A &#8594; B</th>", $withGames);
+        self::assertStringContainsString("<td class='center'>0</td><td class='center'>2</td>"
+            . "<td class='center'>1</td><td class='center'>3</td></tr>", $withGames);
     }
 
     public function testProfilePairsCombineDirectionsWithinVisibleTeamsAndTypes(): void
@@ -142,7 +149,7 @@ final class ScoringPairsIntegrationTest extends TestCase
         DBQuery("INSERT INTO uo_season (season_id, name, starttime, endtime, iscurrent, enrollopen, type,
             istournament, isinternational, isnationalteams, organizer, category, showspiritpoints,
             use_season_points, hide_time_on_scoresheet, event_readonly, api_public, public_event, timezone, spiritmode)
-            VALUES ('OLD', 'Earlier Cup', '2025-06-01', '2025-06-02', 0, 0, 'outdoor',
+            VALUES ('OLD', 'Earlier Cup', '2025-06-01', '2025-06-02', 0, 0, 'indoor',
             1, 0, 0, 'Org', 'test', 0, 0, 0, 0, 0, 1, 'Europe/Helsinki', 1003)");
         DBQuery("INSERT INTO uo_series (series_id, name, ordering, season, valid, type, color)
             VALUES (110, 'Open', 'A', 'OLD', 1, 'open', '336699')");
@@ -156,23 +163,83 @@ final class ScoringPairsIntegrationTest extends TestCase
             (820, 910, 320, 'OLD', 110, 1), (821, 911, 320, 'OLD', 110, 1)");
         DBQuery("INSERT INTO uo_scoring_pair_stats (assist, scorer, connections, last_time, last_game) VALUES
             (810, 811, 3, '2025-06-01', 710), (821, 820, 4, '2025-06-02', 720)");
+        DBQuery("INSERT INTO uo_pool (pool_id, name, visible, continuingpool, played, series)
+            VALUES (210, 'Earlier Pool', 1, 0, 1, 110)");
+        DBQuery("INSERT INTO uo_game (game_id, hometeam, visitorteam, valid, hasstarted) VALUES
+            (710, 310, 320, 1, 1), (720, 320, 310, 1, 1)");
+        DBQuery("INSERT INTO uo_game_pool (game, pool, timetable) VALUES (710, 210, 1), (720, 210, 1)");
+        // Both roster incarnations are recorded for game 710. Count that game once overall.
+        DBQuery("INSERT INTO uo_played (player, game) VALUES
+            (810, 710), (811, 710), (820, 710), (821, 710), (820, 720), (821, 720)");
         $this->calculateStats();
 
         $all = ScoringPairsAllTime(100);
         self::assertCount(1, $all);
+        self::assertArrayNotHasKey('shared_games', $all[0]);
+        $all = ScoringPairsAllTime(100, includeGames: true);
+        self::assertSame(['3'], array_column($all, 'shared_games'));
         self::assertSame('911', $all[0]['a_id']);
         self::assertSame(['5', '3', '8'], [$all[0]['a_to_b'], $all[0]['b_to_a'], $all[0]['total']]);
-        $club = ScoringPairsAllTime(100, [300, 310]);
+        $club = ScoringPairsAllTime(100, [300, 310], includeGames: true);
         self::assertCount(1, $club);
+        self::assertSame('2', $club[0]['shared_games']);
         self::assertSame('910', $club[0]['a_id']);
         self::assertSame(['3', '1', '4'], [$club[0]['a_to_b'], $club[0]['b_to_a'], $club[0]['total']]);
         self::assertSame('Helsinki Heat', $club[0]['team_name']);
         self::assertSame('Other Club', ScoringPairsAllTime(100, [320])[0]['team_name']);
         self::assertSame('1', TeamScoringPairs(300)[0]['total']);
 
+        $typed = ScoringPairsAllTime(1, byType: true, includeGames: true);
+        self::assertSame(['indoor', 'outdoor'], array_column($typed, 'season_type'));
+        self::assertSame(['2', '1'], array_column($typed, 'shared_games'));
+
+        DBQuery("UPDATE uo_season SET type='outdoor' WHERE season_id='OLD'");
+        DBQuery("UPDATE uo_series SET type='mixed' WHERE series_id=110");
+        $typed = ScoringPairsAllTime(1, byType: true, includeGames: true);
+        self::assertSame(['outdoor', 'outdoor'], array_column($typed, 'season_type'));
+        self::assertSame(['mixed', 'open'], array_column($typed, 'series_type'));
+        self::assertSame(['2', '1'], array_column($typed, 'shared_games'));
+
         DBQuery("UPDATE uo_season SET public_event=0 WHERE season_id='OLD'");
-        self::assertSame('1', ScoringPairsAllTime(100)[0]['total']);
-        self::assertSame('1', ScoringPairsAllTime(100, [300, 310])[0]['total']);
+        $public = ScoringPairsAllTime(100, includeGames: true);
+        self::assertSame(['1'], array_column($public, 'total'));
+        self::assertSame(['1'], array_column($public, 'shared_games'));
+        $publicClub = ScoringPairsAllTime(100, [300, 310], includeGames: true);
+        self::assertSame(['1'], array_column($publicClub, 'total'));
+        self::assertSame(['1'], array_column($publicClub, 'shared_games'));
+    }
+
+    public function testSharedGamesRequireBothPlayersAndAnEligibleGame(): void
+    {
+        DBQuery("INSERT INTO uo_player_profile (profile_id, firstname, lastname)
+            VALUES (910, 'Ari', 'Ace'), (911, 'Bea', 'Blade')");
+        DBQuery("UPDATE uo_player SET profile_id=player_id+110 WHERE player_id IN (800,801)");
+        // The archived profile also has a roster entry for the opposing team.
+        DBQuery("UPDATE uo_player SET profile_id=911 WHERE player_id=802");
+        $this->calculateStats();
+        $assertSharedGames = static function (string $expected): void {
+            $team = TeamScoringPairs(300);
+            $archive = ScoringPairsAllTime(10, includeGames: true);
+            self::assertSame(['1'], array_column($team, 'total'));
+            self::assertSame(['1'], array_column($archive, 'total'));
+            self::assertSame([$expected], array_column($team, 'shared_games'));
+            self::assertSame([$expected], array_column($archive, 'shared_games'));
+        };
+
+        DBQuery("INSERT INTO uo_played (player, game) VALUES (800, 701), (801, 701), (802, 701)");
+        $assertSharedGames('1'); // Scheduled only.
+        DBQuery("UPDATE uo_game SET hasstarted=1, isongoing=1 WHERE game_id=701");
+        $assertSharedGames('1');
+        DBQuery("UPDATE uo_game SET isongoing=0, forfeit=1 WHERE game_id=701");
+        $assertSharedGames('1');
+        DBQuery("UPDATE uo_game SET forfeit=0, homescore=11, visitorscore=15 WHERE game_id=701");
+        $assertSharedGames('2');
+        DBQuery("UPDATE uo_game_pool SET timetable=0 WHERE game=701 AND pool=200");
+        $assertSharedGames('1');
+        DBQuery("UPDATE uo_game_pool SET timetable=1 WHERE game=701 AND pool=200");
+        $assertSharedGames('2');
+        DBQuery("DELETE FROM uo_played WHERE player=801 AND game=701");
+        $assertSharedGames('1');
     }
 
     public function testRecalculationAndUndoRemoveOldConnections(): void
